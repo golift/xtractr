@@ -383,7 +383,7 @@ func foreignPath(fromPath, path string) bool {
 	return err == nil
 }
 
-// resolveExtractPaths makes every extract path absolute under base.
+// resolveExtractPaths places each extract path under base exactly once.
 func resolveExtractPaths(base string, paths []string) []string {
 	if len(paths) == 0 {
 		return paths
@@ -397,17 +397,16 @@ func resolveExtractPaths(base string, paths []string) []string {
 	return out
 }
 
-// resolveExtractPath matches XFile.clean. An absolute path already inside base
-// is the on-disk path (zip, rar, 7z). Any other absolute path is a tar header
-// name: the file was written under base, and the write list still holds the
-// original name. Joining that name onto base is what clean does.
+// ZIP, RAR and 7z already include the output directory, even when the job
+// uses a relative path. Prefixing it again loses the link between a nested
+// archive and its parent. Tar header names still need the base directory.
 func resolveExtractPath(base, path string) string {
 	if path == "" {
 		return ""
 	}
 
 	path = filepath.Clean(filepath.FromSlash(path))
-	if filepath.IsAbs(path) && pathWithin(base, path) {
+	if pathWithin(base, path) {
 		return path
 	}
 
@@ -470,7 +469,9 @@ func (x *Xtractr) DeleteFiles(files ...string) {
 	deleteFiles(x.config, files...)
 }
 
-func deleteFiles(log Logger, files ...string) {
+func deleteFiles(log Logger, files ...string) []string {
+	var deleted []string
+
 	if log == nil {
 		log = NoLogger()
 	}
@@ -483,8 +484,11 @@ func deleteFiles(log Logger, files ...string) {
 			continue
 		}
 
+		deleted = append(deleted, file)
 		log.Printf("Deleted (recursively): %s", file)
 	}
+
+	return deleted
 }
 
 // Rename is an attempt to deal with "invalid cross link device" on weird file systems.

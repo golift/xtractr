@@ -2,6 +2,7 @@ package xtractr
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -36,11 +37,11 @@ func ExtractZIP(xFile *XFile) (size uint64, filesList []string, err error) {
 	for _, zipFile := range zipReader.File {
 		decodedName := decodeZipFilename(zipFile.Name, zipFile.Extra, zipFile.NonUTF8, decoder)
 
-		if xFile.skipMember(decodedName, zipFile.FileInfo().IsDir()) {
+		fSize, wfile, err := xFile.unzipWithName(zipFile, decodedName)
+		if errors.Is(err, errSkipEntry) {
 			continue
 		}
 
-		fSize, wfile, err := xFile.unzipWithName(zipFile, decodedName)
 		if err != nil {
 			return xFile.prog.Wrote, files, fmt.Errorf("%s: %w", xFile.FilePath, err)
 		}
@@ -104,15 +105,14 @@ func (x *XFile) zipPrepareEntries(
 
 	for _, zipFile := range zipReader.File {
 		decodedName := decodeZipFilename(zipFile.Name, zipFile.Extra, zipFile.NonUTF8, decoder)
-		cleanPath := x.clean(decodedName)
 
-		if !x.pathWithinOutput(cleanPath) {
-			return nil, files, fmt.Errorf("%s: %s: %w: %s (from: %s)",
-				x.FilePath, zipFile.FileInfo().Name(), ErrInvalidPath, cleanPath, decodedName)
+		cleanPath, err := x.checkMember(decodedName, zipFile.FileInfo().IsDir())
+		if errors.Is(err, errSkipEntry) {
+			continue
 		}
 
-		if x.skipMember(cleanPath, zipFile.FileInfo().IsDir()) {
-			continue
+		if err != nil {
+			return nil, files, fmt.Errorf("%s: %w", x.FilePath, err)
 		}
 
 		files = append(files, filepath.Join(x.OutputDir, decodedName))
@@ -160,23 +160,22 @@ func (x *XFile) extractZIPEntry(entry zipFileEntry) (err error) {
 }
 
 func (x *XFile) unzipWithName(zipFile *zip.File, name string) (size uint64, path string, err error) {
+	path, err = x.checkMember(name, zipFile.FileInfo().IsDir())
+	if err != nil {
+		return 0, path, err
+	}
+
 	zFile, err := zipFile.Open()
 	if err != nil {
 		return 0, name, fmt.Errorf("zipFile.Open: %w", err)
 	}
 
 	file := &file{
-		Path:     x.clean(name),
+		Path:     path,
 		Data:     zFile,
 		FileMode: zipFile.Mode(),
 		Mtime:    zipFile.Modified,
 		Atime:    time.Now(),
-	}
-
-	if !x.pathWithinOutput(file.Path) {
-		_ = zFile.Close()
-		// The file being written is trying to write outside of our base path. Malicious archive?
-		return 0, file.Path, fmt.Errorf("%s: %w: %s (from: %s)", zipFile.FileInfo().Name(), ErrInvalidPath, file.Path, name)
 	}
 
 	if zipFile.FileInfo().IsDir() {

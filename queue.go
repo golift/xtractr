@@ -90,6 +90,13 @@ type Xtract struct {
 	APEOpts APEOpts
 }
 
+// SkippedFile names a member omitted by SkipExtensions, including a tar
+// hard link whose target was skipped.
+type SkippedFile struct {
+	Archive string // Source path as opened, including the temporary path for a nested archive.
+	Path    string // Member path relative to the extraction directory.
+}
+
 // Response is sent to the call-back function. The first CBFunction call is just
 // a notification that the extraction has started. You can determine it's the first
 // call by checking Response.Done. false = started, true = finished. When done=false
@@ -128,6 +135,12 @@ type Response struct {
 	// Src paths) if it is refused during the squash move and again during the
 	// final folder move; consumers should dedupe by Dest.
 	Refused []RefusedFile
+	// Skipped lists filtered members, including those from nested archives.
+	Skipped []SkippedFile
+	// Retained lists source paths protected from DeleteOrig by the filter,
+	// including sibling volumes and the parents of fully skipped archives.
+	// It is populated even when the caller handles deletion itself.
+	Retained []string
 	// FinalDests maps each input folder that produced a completed final move
 	// to the directory its files were moved into. The key is the per-folder
 	// X.Path (a key of Archives), so a caller can correlate each destination
@@ -149,6 +162,8 @@ type Response struct {
 	budgets []*progressTracker
 	// budget is the extras tracker: the tighter leftover among budgets.
 	budget *progressTracker
+	// Only successfully deleted paths can be dropped from the final move.
+	deleted []string
 }
 
 // Extract is how external code begins an extraction process against a path.
@@ -239,6 +254,9 @@ func (x *Xtractr) decompressFolders(resp *Response) error {
 		err := x.decompressFiles(subResp)
 		resp.NewFiles = append(resp.NewFiles, subResp.NewFiles...)
 		resp.Refused = append(resp.Refused, subResp.Refused...)
+		resp.Skipped = append(resp.Skipped, subResp.Skipped...)
+		resp.Retained = append(resp.Retained, subResp.Retained...)
+		resp.deleted = append(resp.deleted, subResp.deleted...)
 		resp.Size += subResp.Size
 		mergeFinalDests(resp, subResp)
 
@@ -348,7 +366,7 @@ func weExtractedAnISO(resp *Response) bool {
 // This extracts everything in the search path then (optionally)
 // checks the output path for more archives that were just decompressed.
 func (x *Xtractr) decompressFiles(resp *Response) error {
-	err := x.decompressArchives(resp)
+	outputs, err := x.decompressArchives(resp)
 	if err != nil {
 		return err
 	}
@@ -389,11 +407,13 @@ func (x *Xtractr) decompressFiles(resp *Response) error {
 		budget:   x.extrasBudget(resp),
 		budgets:  resp.budgets,
 	}
-	err = x.decompressArchives(nre)
+	_, err = x.decompressArchives(nre)
 	// Combine the new Response with the existing response.
 	resp.Extras = nre.Archives
 	resp.Size += nre.Size
 	resp.Refused = append(resp.Refused, nre.Refused...)
+	resp.Skipped = append(resp.Skipped, nre.Skipped...)
+	resp.retainNested(outputs, nre.Retained)
 
 	if nre.NewFiles != nil {
 		resp.NewFiles = append(resp.NewFiles, nre.NewFiles...)
@@ -406,37 +426,96 @@ func (x *Xtractr) decompressFiles(resp *Response) error {
 	return x.cleanupProcessedArchives(resp)
 }
 
-func (x *Xtractr) decompressArchives(resp *Response) error {
+// archiveOutput ties the first pass's output paths to their source volumes
+// until the extras pass tells us which nested archives must survive.
+type archiveOutput struct {
+	sources []string
+	files   []string
+}
+
+func (resp *Response) retainNested(outputs []archiveOutput, retained []string) {
+	if len(retained) == 0 {
+		return
+	}
+
+	keep := make(map[string]struct{}, len(retained))
+	for _, path := range retained {
+		keep[filepath.Clean(path)] = struct{}{}
+	}
+
+	for _, output := range outputs {
+		for _, file := range output.files {
+			if _, ok := keep[file]; ok {
+				retained = append(retained, output.sources...)
+				break
+			}
+		}
+	}
+
+	resp.Retained = mergeUnique(resp.Retained, retained)
+}
+
+func (x *Xtractr) decompressArchives(resp *Response) ([]archiveOutput, error) {
+	var outputs []archiveOutput
+
 	for parentDir, archives := range resp.Archives {
 		allArchives := []string{}
 
 		for _, archive := range archives {
+			before := len(resp.Skipped)
 			bytes, files, archives, err := x.processArchive(archive, resp)
 			// Make sure these get added even with an error.
 			if resp.Size += bytes; files != nil {
 				// Store paths under this output folder. Tar's list is header
 				// names; nested extracts share resp.Output, and a later move of
 				// a parent temp folder cannot guess which child those names
-				// belong to unless they are already absolute.
-				resp.NewFiles = append(resp.NewFiles, resolveExtractPaths(resp.Output, files)...)
+				// belong to unless they already include the output path.
+				files = resolveExtractPaths(resp.Output, files)
+				resp.NewFiles = append(resp.NewFiles, files...)
 			}
 
-			if len(archives) != 0 {
-				allArchives = append(allArchives, archives...)
-			}
+			allArchives = append(allArchives, archives...)
 
 			if err != nil {
-				return err
+				return nil, err
+			}
+
+			if len(resp.Skipped) > before && !hasExtractedFile(files, resp.SkipOnRecursion) {
+				resp.Retained = append(resp.Retained, archives...)
+			}
+
+			if len(resp.X.SkipExtensions) != 0 && !resp.X.DisableRecursion && resp.budget == nil {
+				outputs = append(outputs, archiveOutput{sources: archives, files: files})
 			}
 		}
 
 		resp.Archives[parentDir] = allArchives
 	}
 
-	return nil
+	return outputs, nil
 }
 
-// processArchives extracts one archive at a time.
+// Directories, symlinks and copies of the input CUE sheet are not payload.
+// A regular file counts even if it is empty.
+func hasExtractedFile(files, copied []string) bool {
+	for _, file := range withoutPaths(files, copied) {
+		info, err := os.Lstat(file)
+		if err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+
+	return false
+}
+
+// A move to an archive-named path strips its suffix, even for a directory.
+// Only suppress the CUE copy when the original will remain beside the tracks.
+func (job *Xtract) keepCueInPlace(filename string) bool {
+	return !job.TempFolder && !job.DeleteOrig && !IsArchiveFile(job.Path) &&
+		filepath.Dir(filename) == filepath.Clean(job.Path)
+}
+
+// processArchive extracts one archive at a time.
 // Returns list of archive files extracted, size of data written and files written.
 func (x *Xtractr) processArchive(filename string, resp *Response) (uint64, []string, []string, error) {
 	err := os.MkdirAll(resp.Output, permMode(x.config.DirMode, DefaultDirMode))
@@ -461,6 +540,7 @@ func (x *Xtractr) processArchive(filename string, resp *Response) (uint64, []str
 	xFile := &XFile{
 		APEOpts:        resp.X.APEOpts,
 		FilePath:       filename,
+		keepCueInPlace: resp.X.keepCueInPlace(filename),
 		OutputDir:      resp.Output,
 		FileMode:       x.config.FileMode,
 		DirMode:        x.config.DirMode,
@@ -491,12 +571,11 @@ func (x *Xtractr) processArchive(filename string, resp *Response) (uint64, []str
 	_, files, archives, err := ExtractFile(xFile)
 	bytes := xFile.prog.wrote() - wroteBefore
 
-	if len(xFile.SkipOnRecursion) > 0 {
-		resp.SkipOnRecursion = append(resp.SkipOnRecursion, xFile.SkipOnRecursion...)
-	}
+	resp.SkipOnRecursion = append(resp.SkipOnRecursion, xFile.SkipOnRecursion...)
 
 	// Collect refusals before the error check so a failed extract still reports them.
 	resp.Refused = append(resp.Refused, xFile.refused...)
+	resp.Skipped = append(resp.Skipped, xFile.skipped...)
 
 	if err != nil {
 		x.DeleteFiles(resp.Output) // clean up the mess after an error and bail.
@@ -571,15 +650,16 @@ func (x *Xtractr) checkExtrasLimit(resp *Response) error {
 }
 
 func (x *Xtractr) cleanupProcessedArchives(resp *Response) error {
-	// When the filter leaves no output, keep the source and don't turn a
-	// tracking log into the only extracted file.
-	haveOutput := len(resp.X.SkipExtensions) == 0 || len(resp.NewFiles) != 0
-	if haveOutput && resp.X.LogFile {
+	// A directory or tracking log must never turn a fully filtered archive
+	// into a candidate for deletion.
+	originals := withoutPaths(resp.Archives.List(), resp.Retained)
+	if resp.X.LogFile && (resp.Size > 0 || len(resp.Retained) == 0 || len(originals) > 0) {
 		x.createLogFile(resp)
 	}
 
-	if haveOutput && resp.X.DeleteOrig {
-		x.deleteOriginals(resp)
+	if resp.X.DeleteOrig {
+		extras := withoutPaths(resp.Extras.List(), resp.Retained)
+		resp.deleted = deleteFiles(x.config, append(originals, extras...)...)
 	}
 
 	var err error
@@ -642,33 +722,7 @@ func moveKnownPaths(resp *Response) []string {
 		return known
 	}
 
-	return withoutPaths(known, deletedOriginalPaths(resp))
-}
-
-func deletedOriginalPaths(resp *Response) []string {
-	paths := make([]string, 0, resp.Archives.Count()+resp.Extras.Count())
-
-	for _, archives := range resp.Archives {
-		paths = append(paths, archives...)
-	}
-
-	for _, archives := range resp.Extras {
-		paths = append(paths, archives...)
-	}
-
-	return paths
-}
-
-func (x *Xtractr) deleteOriginals(resp *Response) {
-	for _, archives := range resp.Archives {
-		x.DeleteFiles(archives...)
-	}
-	// these got extracted too
-	for _, archives := range resp.Extras {
-		if len(archives) != 0 {
-			x.DeleteFiles(archives...)
-		}
-	}
+	return withoutPaths(known, resp.deleted)
 }
 
 // getTempFolderFinalName returns the name of the final output folder when stored in the temp folder.

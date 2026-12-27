@@ -130,6 +130,7 @@ func ExtractTarLzip(xFile *XFile) (size uint64, filesList []string, err error) {
 var errSkipEntry = errors.New("skip archive entry")
 
 func (x *XFile) untar(reader io.Reader) ([]string, error) {
+	x.skippedLinks = nil
 	tarReader := tar.NewReader(reader)
 	files := []string{}
 
@@ -150,6 +151,10 @@ func (x *XFile) untar(reader io.Reader) ([]string, error) {
 
 		if err != nil {
 			return files, err
+		}
+
+		if len(x.skippedLinks) > 0 {
+			delete(x.skippedLinks, x.clean(header.Name)) // A later entry can replace the skipped link.
 		}
 
 		files = append(files, header.Name)

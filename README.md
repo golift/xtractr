@@ -268,7 +268,9 @@ symlink-named archives. The extras pass never follows archive-member links.
 
 Set `SkipExtensions: []string{"exe", "lnk", "ps1"}` on `XFile` or `Xtract` to omit matching files and links while extracting the rest. The final extension is case-insensitive and the leading dot is optional. Directories are unaffected. The default empty list skips nothing. Queue jobs apply the same list to nested extractions.
 
-Skipped members do not appear in the output list. If every member is skipped, extraction succeeds with no files and the queue keeps the original archive. Archive header limits still apply. This option checks names only and does not inspect file contents or unopened archives.
+Queue jobs report each skipped member and its source archive in `Response.Skipped`. Skipped members do not appear in the output list. Archive header limits still apply. This option checks names only and does not inspect file contents or unopened archives.
+
+`DeleteOrig` is evaluated per archive. When filtering leaves no regular files, the queue keeps that archive, its volumes and any enclosing archive. Directories and the copied CUE sheet do not count. `Response.Retained` lists these paths even when the caller handles deletion. **If a partly skipped archive is deleted, its skipped members are permanently lost.**
 
 Exceeding `MaxBytes`/`MaxFiles`/`MaxRatio` returns those errors and stops the extract (and extras if the tighter leftover is already used).
 Exceeding `MaxNested` returns `ErrMaxNested` and deletes that folder's extract output.

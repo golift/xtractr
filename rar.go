@@ -79,9 +79,11 @@ func forRARPassword(
 func tryRAR(xFile *XFile, password string) (uint64, []string, []string, error) {
 	attempt := *xFile
 	attempt.Password = password
+	attempt.skipped = nil
 
 	size, files, archives, err := extractRAR(&attempt)
 	xFile.prog = attempt.prog
+	xFile.skipped = attempt.skipped
 
 	return size, files, archives, err
 }

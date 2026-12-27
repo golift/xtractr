@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -220,6 +221,12 @@ type XFile struct {
 	// refused collects files not moved into place during Extract; it is
 	// copied into Response.Refused by processArchive.
 	refused []RefusedFile
+	// Skips are recorded during the serial pass, before dispatching workers.
+	skipped []SkippedFile
+	// Tar links can target an earlier link that was itself skipped.
+	skippedLinks map[string]bool
+	// The queue can leave the original sheet in place when moving tracks back.
+	keepCueInPlace bool
 	// planted are the symlinks that were under OutputDir, not resolving
 	// outside it, before this extract wrote anything. A link or directory
 	// written in one's path can move it outside; see collectPlantedLinks.
@@ -508,23 +515,73 @@ func (x *XFile) skipMember(path string, isDir bool) bool {
 	return !isDir && x.skipExtension(path)
 }
 
-// skipExtension runs before a file or link is written or added to the output
-// list. Parallel extractors filter entries before dispatching workers.
+// checkMember validates the output path before filtering, in both the serial
+// and parallel ZIP and 7z readers. A skipped member need not be opened.
+func (x *XFile) checkMember(name string, isDir bool) (string, error) {
+	path := x.clean(name)
+	if !x.pathWithinOutput(path) {
+		return path, fmt.Errorf("%s: %w: %s (from: %s)", filepath.Base(name), ErrInvalidPath, path, name)
+	}
+
+	if x.skipMember(path, isDir) {
+		return path, errSkipEntry
+	}
+
+	return path, nil
+}
+
 func (x *XFile) skipExtension(path string) bool {
+	if !x.skipName(path) {
+		return false
+	}
+
+	x.recordSkip(path)
+
+	return true
+}
+
+// A hard link to a skipped member cannot be created. Check the target
+// extension for forward references and remember skipped links for chains.
+func (x *XFile) skipHardLink(path, target string) bool {
+	if !x.skipName(target) && !x.skippedLinks[target] {
+		return false
+	}
+
+	if x.skippedLinks == nil {
+		x.skippedLinks = make(map[string]bool)
+	}
+
+	x.skippedLinks[path] = true
+	x.recordSkip(path)
+
+	return true
+}
+
+func (x *XFile) skipName(path string) bool {
 	if len(x.SkipExtensions) == 0 {
 		return false
 	}
 
-	// A colon is literal on Unix but introduces a stream on Windows.
 	name := filepath.Base(path)
-
-	base, _, stream := strings.Cut(name, ":")
-	if x.matchesExtension(name) || (stream && x.matchesExtension(base)) {
-		x.Debugf("Skipping archive member by extension: %s", path)
-		return true
+	if runtime.GOOS == "windows" {
+		// Check the host filename as well as the stream name. On Unix the
+		// colon is an ordinary character in a single filename.
+		if base, _, stream := strings.Cut(name, ":"); stream && x.matchesExtension(base) {
+			return true
+		}
 	}
 
-	return false
+	return x.matchesExtension(name)
+}
+
+func (x *XFile) recordSkip(path string) {
+	name, err := filepath.Rel(x.OutputDir, path)
+	if err != nil {
+		name = path
+	}
+
+	x.skipped = append(x.skipped, SkippedFile{Archive: x.FilePath, Path: name})
+	x.Debugf("Skipping archive member by extension: %s", path)
 }
 
 func (x *XFile) matchesExtension(name string) bool {
