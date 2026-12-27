@@ -297,6 +297,10 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 			continue
 		}
 
+		if x.skipExtension(file.Path) {
+			continue
+		}
+
 		x.Debugf("Writing archived file: %s (packed: %d, unpacked: %d)",
 			file.Path, header.PackedSize, header.UnPackedSize)
 

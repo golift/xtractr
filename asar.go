@@ -88,6 +88,10 @@ func (x *XFile) asarPrepareEntries(reader *asar.Reader) ([]asarFileEntry, []stri
 			return nil, files, fmt.Errorf("%s: %w: %s", asarFile.Name, ErrInvalidPath, cleanPath)
 		}
 
+		if x.skipMember(cleanPath, asarFile.IsDir()) {
+			continue
+		}
+
 		files = append(files, filepath.Join(x.OutputDir, filepath.FromSlash(asarFile.Name)))
 
 		switch {

@@ -226,6 +226,10 @@ func (s *trackSplitter) openReachedTracks(frameEnd uint64) error {
 		}
 
 		encoder, err := s.openEncoder(idx)
+		if errors.Is(err, errSkipEntry) {
+			continue
+		}
+
 		if err != nil {
 			return err
 		}
@@ -241,6 +245,11 @@ func (s *trackSplitter) openReachedTracks(frameEnd uint64) error {
 func (s *trackSplitter) openEncoder(idx int) (*trackEncoder, error) {
 	track := &s.cue.Tracks[idx]
 	outputPath := filepath.Join(s.xFile.OutputDir, formatTrackFilename(track, ".flac"))
+
+	if s.xFile.skipExtension(outputPath) {
+		return nil, errSkipEntry
+	}
+
 	blocks := buildTrackMetadataBlocks(s.cue, track, s.flacMeta)
 
 	trackInfo := &meta.StreamInfo{
@@ -254,7 +263,7 @@ func (s *trackSplitter) openEncoder(idx int) (*trackEncoder, error) {
 		NSamples:      s.trackEnds[idx] - s.trackStarts[idx],
 	}
 
-	outFile, usedPath, err := s.xFile.openMember(outputPath, s.xFile.FileMode)
+	outFile, usedPath, err := openExtractFile(outputPath, s.xFile.FileMode)
 	if err != nil {
 		return nil, fmt.Errorf("creating output file for track %d: %w", track.Number, err)
 	}
@@ -749,6 +758,10 @@ func writePicturesToFiles(
 
 		name += "." + ext
 		path := filepath.Join(outputDir, name)
+
+		if xFile.skipExtension(path) {
+			continue
+		}
 
 		err := xFile.writeExtractFile(path, pic.Data, fileMode)
 		if err != nil {

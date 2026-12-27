@@ -169,10 +169,10 @@ type XFile struct {
 	// Streaming formats ignore this. 0 or 1 = sequential (current behavior).
 	// Total concurrent I/O when using the queue = Config.Parallel * FileWorkers.
 	FileWorkers int
-	// BlockedExtensions rejects file and link names with these final extensions
-	// before writing. Values are case-insensitive, with or without the leading
-	// dot. An empty list allows all extensions.
-	BlockedExtensions []string
+	// SkipExtensions omits files and links with these final extensions and
+	// continues extracting other members. Matching ignores case and an optional
+	// leading dot. An empty list skips nothing. Directories are unaffected.
+	SkipExtensions []string
 	// MaxBytes is the maximum uncompressed bytes written for this archive.
 	// 0 means unlimited.
 	MaxBytes uint64
@@ -502,6 +502,44 @@ func truncateToBytes(str string, maxBytes int) string {
 // SetLogger sets the logger interface on an XFile. Useful when you need to debug what it's doing.
 func (x *XFile) SetLogger(logger Logger) {
 	x.log = logger
+}
+
+func (x *XFile) skipMember(path string, isDir bool) bool {
+	return !isDir && x.skipExtension(path)
+}
+
+// skipExtension runs before a file or link is written or added to the output
+// list. Parallel extractors filter entries before dispatching workers.
+func (x *XFile) skipExtension(path string) bool {
+	if len(x.SkipExtensions) == 0 {
+		return false
+	}
+
+	// A colon is literal on Unix but introduces a stream on Windows.
+	name := filepath.Base(path)
+
+	base, _, stream := strings.Cut(name, ":")
+	if x.matchesExtension(name) || (stream && x.matchesExtension(base)) {
+		x.Debugf("Skipping archive member by extension: %s", path)
+		return true
+	}
+
+	return false
+}
+
+func (x *XFile) matchesExtension(name string) bool {
+	ext := strings.TrimPrefix(filepath.Ext(strings.TrimRight(name, " .")), ".")
+	if ext == "" {
+		return false
+	}
+
+	for _, skip := range x.SkipExtensions {
+		if strings.EqualFold(ext, strings.TrimPrefix(strings.TrimSpace(skip), ".")) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func wrapSymlinkArchiveError(xFile *XFile, err error) error {

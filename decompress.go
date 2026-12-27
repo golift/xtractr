@@ -40,9 +40,7 @@ func ExtractXZ(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractZlib extracts a zlib-compressed file. A single file.
@@ -67,14 +65,9 @@ func ExtractZlib(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-	closeNamed(zipReader, &err)
+	defer closeNamed(zipReader, &err)
 
-	if err != nil {
-		return size, nil, err
-	}
-
-	return size, []string{file.Path}, nil
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractLZMA extracts an lzma-compressed file. A single file.
@@ -99,12 +92,7 @@ func ExtractLZMA(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-	if err != nil {
-		return size, nil, err
-	}
-
-	return size, []string{file.Path}, nil
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractLZMA2 extracts an lzma2-compressed file. A single file.
@@ -129,9 +117,7 @@ func ExtractLZMA2(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractZstandard extracts a Zstandard-compressed file. A single file.
@@ -158,9 +144,7 @@ func ExtractZstandard(xFile *XFile) (size uint64, filesList []string, err error)
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractLZW extracts an LZW-compressed file. A single file.
@@ -185,9 +169,7 @@ func ExtractLZW(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractLZ4 extracts an LZ4-compressed file. A single file.
@@ -210,9 +192,7 @@ func ExtractLZ4(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractSnappy extracts a snappy-compressed file. A single file.
@@ -232,9 +212,7 @@ func ExtractSnappy(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractS2 extracts a Snappy2-compressed file. A single file.
@@ -254,9 +232,7 @@ func ExtractS2(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractBrotli extracts a Brotli-compressed file. A single file.
@@ -276,9 +252,7 @@ func ExtractBrotli(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractBzip extracts a bzip2-compressed file. That is, a single file.
@@ -298,9 +272,7 @@ func ExtractBzip(xFile *XFile) (size uint64, filesList []string, err error) {
 		FileMode: xFile.FileMode,
 	}
 
-	size, err = xFile.write(file)
-
-	return size, []string{file.Path}, err
+	return xFile.writeDecompressed(file)
 }
 
 // ExtractGzip extracts a gzip-compressed file. That is, a single file.
@@ -326,12 +298,22 @@ func ExtractGzip(xFile *XFile) (size uint64, filesList []string, err error) {
 		Mtime:    zipReader.ModTime,
 	}
 
-	size, err = xFile.write(file)
-	closeNamed(zipReader, &err)
+	defer closeNamed(zipReader, &err)
 
+	return xFile.writeDecompressed(file)
+}
+
+// writeDecompressed returns no output path for a skipped or failed single-file
+// stream. writeFile owns cleanup of any partial output.
+func (x *XFile) writeDecompressed(output *file) (uint64, []string, error) {
+	if x.skipExtension(output.Path) {
+		return 0, nil, nil
+	}
+
+	size, err := x.write(output)
 	if err != nil {
 		return size, nil, err
 	}
 
-	return size, []string{file.Path}, nil
+	return size, []string{output.Path}, nil
 }

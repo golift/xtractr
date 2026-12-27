@@ -36,6 +36,10 @@ func ExtractZIP(xFile *XFile) (size uint64, filesList []string, err error) {
 	for _, zipFile := range zipReader.File {
 		decodedName := decodeZipFilename(zipFile.Name, zipFile.Extra, zipFile.NonUTF8, decoder)
 
+		if xFile.skipMember(decodedName, zipFile.FileInfo().IsDir()) {
+			continue
+		}
+
 		fSize, wfile, err := xFile.unzipWithName(zipFile, decodedName)
 		if err != nil {
 			return xFile.prog.Wrote, files, fmt.Errorf("%s: %w", xFile.FilePath, err)
@@ -105,6 +109,10 @@ func (x *XFile) zipPrepareEntries(
 		if !x.pathWithinOutput(cleanPath) {
 			return nil, files, fmt.Errorf("%s: %s: %w: %s (from: %s)",
 				x.FilePath, zipFile.FileInfo().Name(), ErrInvalidPath, cleanPath, decodedName)
+		}
+
+		if x.skipMember(cleanPath, zipFile.FileInfo().IsDir()) {
+			continue
 		}
 
 		files = append(files, filepath.Join(x.OutputDir, decodedName))

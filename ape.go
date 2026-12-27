@@ -603,6 +603,10 @@ func splitAPE(
 		outputName := formatTrackFilename(track, ".ape")
 		outputPath := filepath.Join(xFile.OutputDir, outputName)
 
+		if xFile.skipExtension(outputPath) {
+			continue
+		}
+
 		size, usedPath, writeErr := writeTrackAPE(xFile, outputPath, info, src, trackSpan, xFile.FileMode)
 		if writeErr != nil {
 			return totalSize, files, fmt.Errorf("writing ape track %d: %w", track.Number, writeErr)
@@ -628,7 +632,7 @@ func writeTrackAPE(
 	trackSpan apeFrameRange,
 	fileMode os.FileMode,
 ) (uint64, string, error) {
-	outFile, usedPath, err := xFile.openMember(outputPath, fileMode)
+	outFile, usedPath, err := openExtractFile(outputPath, fileMode)
 	if err != nil {
 		return 0, "", fmt.Errorf("creating output ape file: %w", err)
 	}

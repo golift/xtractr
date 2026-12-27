@@ -181,6 +181,10 @@ func (x *XFile) untarFile(header *tar.Header, tarReader *tar.Reader) (uint64, er
 		return 0, fmt.Errorf("%s: %w: %s (from: %s)", x.FilePath, ErrInvalidPath, file.Path, header.Name)
 	}
 
+	if x.skipMember(file.Path, header.Typeflag == tar.TypeDir) {
+		return 0, errSkipEntry
+	}
+
 	switch header.Typeflag {
 	case tar.TypeDir:
 		x.Debugf("Writing archived directory: %s", file.Path)

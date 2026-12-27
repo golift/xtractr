@@ -219,6 +219,10 @@ func extract7z(xFile *XFile) (uint64, []string, []string, error) {
 	files := []string{}
 
 	for _, zipFile := range sevenZip.File {
+		if xFile.skipMember(zipFile.Name, zipFile.FileInfo().IsDir()) {
+			continue
+		}
+
 		fSize, wfile, err := xFile.un7zip(zipFile)
 		if err != nil {
 			return xFile.prog.Wrote,
@@ -289,6 +293,10 @@ func (x *XFile) sevenZipPrepareEntries(sevenZip *sevenzip.ReadCloser) ([]sevenZi
 		if !x.pathWithinOutput(cleanPath) {
 			return nil, files, fmt.Errorf("%s: %s: %w: %s (from: %s)",
 				x.FilePath, zipFile.FileInfo().Name(), ErrInvalidPath, cleanPath, zipFile.Name)
+		}
+
+		if x.skipMember(cleanPath, zipFile.FileInfo().IsDir()) {
+			continue
 		}
 
 		files = append(files, filepath.Join(x.OutputDir, zipFile.Name))

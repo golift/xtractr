@@ -59,6 +59,10 @@ func (x *XFile) uncpio(reader io.Reader) ([]string, error) {
 			return nil, fmt.Errorf("cpio Next() failed: %w", err)
 		}
 
+		if x.skipMember(zipFile.Name, zipFile.FileInfo().IsDir()) {
+			continue
+		}
+
 		fSize, err := x.uncpioFile(zipFile, zipReader)
 		if err != nil {
 			return files, fmt.Errorf("%s: %w", x.FilePath, err)

@@ -31,8 +31,6 @@ var (
 	errNotDirectory        = errors.New("path exists and is not a directory")
 	errExtractListingEmpty = errors.New("extracted files not visible in output directory")
 
-	// ErrBlockedExtension is returned before writing a file or link with a blocked extension.
-	ErrBlockedExtension = errors.New("blocked output file extension")
 	// ErrMaxBytes is returned when uncompressed bytes written exceed MaxBytes (0 is unlimited).
 	ErrMaxBytes = errors.New("extracted size exceeds maximum bytes")
 	// ErrMaxFiles is returned when files, directories, and symlinks created exceed MaxFiles (0 is unlimited).
@@ -76,11 +74,11 @@ var (
 )
 
 // IsLimitError reports whether err is a configured extract cap: MaxBytes,
-// MaxFiles, MaxRatio, MaxNested, a blocked extension, or a symlink used as an archive.
+// MaxFiles, MaxRatio, MaxNested, or a symlink used as an archive.
 func IsLimitError(err error) bool {
 	return errors.Is(err, ErrMaxBytes) || errors.Is(err, ErrMaxFiles) ||
 		errors.Is(err, ErrMaxRatio) || errors.Is(err, ErrMaxNested) ||
-		errors.Is(err, ErrArchiveSymlink) || errors.Is(err, ErrBlockedExtension)
+		errors.Is(err, ErrArchiveSymlink)
 }
 
 // ExtractError is a rich error type that can carry multiple errors and warnings

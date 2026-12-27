@@ -300,6 +300,13 @@ func (s *apeStreamer) writeSpan(frame []byte, frameStart uint64, cursor *uint64,
 
 	if s.cur == nil {
 		err := s.openTrack(span)
+		if errors.Is(err, errSkipEntry) {
+			s.idx++
+			*cursor = stop
+
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}
@@ -343,6 +350,10 @@ func (s *apeStreamer) openTrack(span sampleSpan) error {
 
 	name, tags := s.trackOutput()
 	outputPath := filepath.Join(s.xFile.OutputDir, name)
+
+	if s.xFile.skipExtension(outputPath) {
+		return errSkipEntry
+	}
 
 	out, err := openPCMOut(s.xFile, s.src, outputPath, s.dec.Stream(), s.format, tags, int(samples))
 	if err != nil {
@@ -409,7 +420,7 @@ func openPCMOut(
 		return nil, fmt.Errorf("%w: %s", ErrAPEOverwrite, outputPath)
 	}
 
-	outFile, usedPath, err := xFile.openMember(outputPath, xFile.FileMode)
+	outFile, usedPath, err := openExtractFile(outputPath, xFile.FileMode)
 	if err != nil {
 		return nil, fmt.Errorf("creating output file: %w", err)
 	}

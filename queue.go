@@ -55,10 +55,10 @@ type Xtract struct {
 	// Contains info about the progress of the extraction.
 	// Shared by all archive file extractions that occur with this Xtract.
 	Updates chan Progress
-	// BlockedExtensions rejects file and link names with these final extensions
-	// before writing. Values are case-insensitive, with or without the leading
-	// dot. An empty list allows all extensions.
-	BlockedExtensions []string
+	// SkipExtensions omits files and links with these final extensions and
+	// continues extracting other members. Matching ignores case and an optional
+	// leading dot. An empty list skips nothing. Directories are unaffected.
+	SkipExtensions []string
 	// MaxBytes is the maximum uncompressed bytes written for one top-level
 	// archive. Extras in that folder share the tighter leftover among those
 	// archives. 0 means unlimited; when 0, Config.MaxBytes is used.
@@ -270,25 +270,25 @@ func folderResponse(resp *Response, subDir, output string) *Response {
 				ExcludeSuffix: resp.X.ExcludeSuffix,
 				AllowSymlinks: resp.X.AllowSymlinks,
 			},
-			Name:              resp.X.Name,
-			Password:          resp.X.Password,
-			Passwords:         resp.X.Passwords,
-			DisableRecursion:  resp.X.DisableRecursion,
-			RecurseISO:        resp.X.RecurseISO,
-			ExtractTo:         resp.X.ExtractTo,
-			DeleteOrig:        resp.X.DeleteOrig,
-			TempFolder:        resp.X.TempFolder,
-			LogFile:           resp.X.LogFile,
-			PreserveExec:      resp.X.PreserveExec,
-			BlockedExtensions: resp.X.BlockedExtensions,
-			Updates:           resp.X.Updates,
-			Progress:          resp.X.Progress,
-			MaxBytes:          resp.X.MaxBytes,
-			MaxFiles:          resp.X.MaxFiles,
-			MaxRatio:          resp.X.MaxRatio,
-			MaxNested:         resp.X.MaxNested,
-			ExtrasMaxDepth:    resp.X.ExtrasMaxDepth,
-			APEOpts:           resp.X.APEOpts,
+			Name:             resp.X.Name,
+			Password:         resp.X.Password,
+			Passwords:        resp.X.Passwords,
+			DisableRecursion: resp.X.DisableRecursion,
+			RecurseISO:       resp.X.RecurseISO,
+			ExtractTo:        resp.X.ExtractTo,
+			DeleteOrig:       resp.X.DeleteOrig,
+			TempFolder:       resp.X.TempFolder,
+			LogFile:          resp.X.LogFile,
+			PreserveExec:     resp.X.PreserveExec,
+			SkipExtensions:   resp.X.SkipExtensions,
+			Updates:          resp.X.Updates,
+			Progress:         resp.X.Progress,
+			MaxBytes:         resp.X.MaxBytes,
+			MaxFiles:         resp.X.MaxFiles,
+			MaxRatio:         resp.X.MaxRatio,
+			MaxNested:        resp.X.MaxNested,
+			ExtrasMaxDepth:   resp.X.ExtrasMaxDepth,
+			APEOpts:          resp.X.APEOpts,
 		},
 		Started:  resp.Started,
 		Output:   output,
@@ -370,18 +370,18 @@ func (x *Xtractr) decompressFiles(resp *Response) error {
 
 	nre := &Response{
 		X: &Xtract{
-			Password:          resp.X.Password,
-			Passwords:         resp.X.Passwords,
-			Progress:          resp.X.Progress,
-			Updates:           resp.X.Updates,
-			MaxBytes:          resp.X.MaxBytes,
-			MaxFiles:          resp.X.MaxFiles,
-			MaxRatio:          resp.X.MaxRatio,
-			MaxNested:         resp.X.MaxNested,
-			ExtrasMaxDepth:    resp.X.ExtrasMaxDepth,
-			APEOpts:           resp.X.APEOpts,
-			PreserveExec:      resp.X.PreserveExec,
-			BlockedExtensions: resp.X.BlockedExtensions,
+			Password:       resp.X.Password,
+			Passwords:      resp.X.Passwords,
+			Progress:       resp.X.Progress,
+			Updates:        resp.X.Updates,
+			MaxBytes:       resp.X.MaxBytes,
+			MaxFiles:       resp.X.MaxFiles,
+			MaxRatio:       resp.X.MaxRatio,
+			MaxNested:      resp.X.MaxNested,
+			ExtrasMaxDepth: resp.X.ExtrasMaxDepth,
+			APEOpts:        resp.X.APEOpts,
+			PreserveExec:   resp.X.PreserveExec,
+			SkipExtensions: resp.X.SkipExtensions,
 		},
 		Started:  resp.Started,
 		Output:   resp.Output,
@@ -459,27 +459,27 @@ func (x *Xtractr) processArchive(filename string, resp *Response) (uint64, []str
 	}
 
 	xFile := &XFile{
-		APEOpts:           resp.X.APEOpts,
-		FilePath:          filename,
-		OutputDir:         resp.Output,
-		FileMode:          x.config.FileMode,
-		DirMode:           x.config.DirMode,
-		PreserveExec:      resp.X.PreserveExec,
-		BlockedExtensions: resp.X.BlockedExtensions,
-		DisableSparse:     x.config.DisableSparse,
-		Suffix:            x.config.Suffix,
-		Passwords:         resp.X.Passwords,
-		Password:          resp.X.Password,
-		FileWorkers:       x.config.FileWorkers,
-		MaxBytes:          pick(resp.X.MaxBytes, x.config.MaxBytes),
-		MaxFiles:          pick(resp.X.MaxFiles, x.config.MaxFiles),
-		MaxRatio:          pick(resp.X.MaxRatio, x.config.MaxRatio),
-		AllowSymlinks:     resp.X.AllowSymlinks,
-		log:               x.config.Logger,
-		Updates:           resp.X.Updates,
-		Progress:          resp.X.Progress,
-		prog:              resp.budget,
-		ratioPeers:        peers,
+		APEOpts:        resp.X.APEOpts,
+		FilePath:       filename,
+		OutputDir:      resp.Output,
+		FileMode:       x.config.FileMode,
+		DirMode:        x.config.DirMode,
+		PreserveExec:   resp.X.PreserveExec,
+		SkipExtensions: resp.X.SkipExtensions,
+		DisableSparse:  x.config.DisableSparse,
+		Suffix:         x.config.Suffix,
+		Passwords:      resp.X.Passwords,
+		Password:       resp.X.Password,
+		FileWorkers:    x.config.FileWorkers,
+		MaxBytes:       pick(resp.X.MaxBytes, x.config.MaxBytes),
+		MaxFiles:       pick(resp.X.MaxFiles, x.config.MaxFiles),
+		MaxRatio:       pick(resp.X.MaxRatio, x.config.MaxRatio),
+		AllowSymlinks:  resp.X.AllowSymlinks,
+		log:            x.config.Logger,
+		Updates:        resp.X.Updates,
+		Progress:       resp.X.Progress,
+		prog:           resp.budget,
+		ratioPeers:     peers,
 	}
 
 	if xFile.prog == nil {
@@ -571,12 +571,14 @@ func (x *Xtractr) checkExtrasLimit(resp *Response) error {
 }
 
 func (x *Xtractr) cleanupProcessedArchives(resp *Response) error {
-	if resp.X.LogFile {
+	// When the filter leaves no output, keep the source and don't turn a
+	// tracking log into the only extracted file.
+	haveOutput := len(resp.X.SkipExtensions) == 0 || len(resp.NewFiles) != 0
+	if haveOutput && resp.X.LogFile {
 		x.createLogFile(resp)
 	}
 
-	if resp.X.DeleteOrig {
-		// as requested
+	if haveOutput && resp.X.DeleteOrig {
 		x.deleteOriginals(resp)
 	}
 

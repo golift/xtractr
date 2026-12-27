@@ -120,6 +120,10 @@ func (x *XFile) unUDFDir(udfImage *udf.Udf, entry *udf.File, parent string) (uin
 func (x *XFile) unUDFFile(entry *udf.File, parent string) (uint64, []string, error) {
 	filePath := filepath.Join(parent, entry.Name())
 
+	if x.skipExtension(filePath) {
+		return 0, nil, nil
+	}
+
 	reader, err := entry.NewReader()
 	if err != nil {
 		return 0, nil, fmt.Errorf("creating reader for UDF file %s: %w", entry.Name(), err)

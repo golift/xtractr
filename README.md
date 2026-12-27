@@ -266,7 +266,9 @@ Queue extras caps on `Xtract` and `Config` (`0` inherits `Config`, then unlimite
 `AllowSymlinks` is on `Filter`/`Xtract` and `XFile` (default false). When set, the initial search may include
 symlink-named archives. The extras pass never follows archive-member links.
 
-Set `BlockedExtensions: []string{"exe", "lnk", "ps1"}` on `XFile` or `Xtract` to stop extraction before writing a matching file or link. Matching uses the final extension, ignores case and accepts a leading dot. The list is empty by default. Queue jobs also apply it to nested archives. A match returns `ErrBlockedExtension` and counts as a limit error. Standalone callers must handle any earlier output. This checks names only. It does not inspect file contents or archives left unopened.
+Set `SkipExtensions: []string{"exe", "lnk", "ps1"}` on `XFile` or `Xtract` to omit matching files and links while extracting the rest. The final extension is case-insensitive and the leading dot is optional. Directories are unaffected. The default empty list skips nothing. Queue jobs apply the same list to nested extractions.
+
+Skipped members do not appear in the output list. If every member is skipped, extraction succeeds with no files and the queue keeps the original archive. Archive header limits still apply. This option checks names only and does not inspect file contents or unopened archives.
 
 Exceeding `MaxBytes`/`MaxFiles`/`MaxRatio` returns those errors and stops the extract (and extras if the tighter leftover is already used).
 Exceeding `MaxNested` returns `ErrMaxNested` and deletes that folder's extract output.
