@@ -409,7 +409,7 @@ func openPCMOut(
 		return nil, fmt.Errorf("%w: %s", ErrAPEOverwrite, outputPath)
 	}
 
-	outFile, usedPath, err := openExtractFile(outputPath, xFile.FileMode)
+	outFile, usedPath, err := xFile.openMember(outputPath, xFile.FileMode)
 	if err != nil {
 		return nil, fmt.Errorf("creating output file: %w", err)
 	}

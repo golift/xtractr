@@ -254,7 +254,7 @@ func (s *trackSplitter) openEncoder(idx int) (*trackEncoder, error) {
 		NSamples:      s.trackEnds[idx] - s.trackStarts[idx],
 	}
 
-	outFile, usedPath, err := openExtractFile(outputPath, s.xFile.FileMode)
+	outFile, usedPath, err := s.xFile.openMember(outputPath, s.xFile.FileMode)
 	if err != nil {
 		return nil, fmt.Errorf("creating output file for track %d: %w", track.Number, err)
 	}

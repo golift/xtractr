@@ -169,6 +169,10 @@ type XFile struct {
 	// Streaming formats ignore this. 0 or 1 = sequential (current behavior).
 	// Total concurrent I/O when using the queue = Config.Parallel * FileWorkers.
 	FileWorkers int
+	// BlockedExtensions rejects file and link names with these final extensions
+	// before writing. Values are case-insensitive, with or without the leading
+	// dot. An empty list allows all extensions.
+	BlockedExtensions []string
 	// MaxBytes is the maximum uncompressed bytes written for this archive.
 	// 0 means unlimited.
 	MaxBytes uint64

@@ -628,7 +628,7 @@ func writeTrackAPE(
 	trackSpan apeFrameRange,
 	fileMode os.FileMode,
 ) (uint64, string, error) {
-	outFile, usedPath, err := openExtractFile(outputPath, fileMode)
+	outFile, usedPath, err := xFile.openMember(outputPath, fileMode)
 	if err != nil {
 		return 0, "", fmt.Errorf("creating output ape file: %w", err)
 	}

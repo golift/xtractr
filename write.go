@@ -803,7 +803,7 @@ func (x *XFile) openOutputFile(file *file) (*os.File, outputFile, error) {
 		return nil, outputFile{}, fmt.Errorf("writing archived file '%s' parent folder: %w", filepath.Base(file.Path), err)
 	}
 
-	fout, used, err := openExtractFile(file.Path, x.fileMode(file.FileMode))
+	fout, used, err := x.openMember(file.Path, x.fileMode(file.FileMode))
 	if err != nil {
 		return nil, outputFile{}, err
 	}
@@ -883,6 +883,42 @@ type noFollowOpen func(path string, flags int, mode os.FileMode) (*os.File, erro
 // a regular file after open and is still truncated; that matches os.OpenFile.
 func openExtractFile(path string, mode os.FileMode) (*os.File, string, error) {
 	return openExtractFileWith(openFileNoFollow, path, permMode(mode, DefaultFileMode))
+}
+
+// Check the name at open time so the retry for a shortened name is checked too.
+func (x *XFile) openMember(path string, mode os.FileMode) (*os.File, string, error) {
+	if len(x.BlockedExtensions) == 0 {
+		return openExtractFile(path, mode)
+	}
+
+	return openExtractFileWith(x.openAllowed, path, permMode(mode, DefaultFileMode))
+}
+
+func (x *XFile) openAllowed(path string, flags int, mode os.FileMode) (*os.File, error) {
+	err := x.checkExtension(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return openFileNoFollow(path, flags, mode)
+}
+
+func (x *XFile) checkExtension(path string) error {
+	// Compare the name Windows sees, ignoring a stream suffix and trailing dots and spaces.
+	name, _, _ := strings.Cut(filepath.Base(path), ":")
+
+	ext := strings.TrimPrefix(filepath.Ext(strings.TrimRight(name, " .")), ".")
+	if ext == "" {
+		return nil
+	}
+
+	for _, blocked := range x.BlockedExtensions {
+		if strings.EqualFold(ext, strings.TrimPrefix(strings.TrimSpace(blocked), ".")) {
+			return fmt.Errorf("%w: %q", ErrBlockedExtension, filepath.Base(path))
+		}
+	}
+
+	return nil
 }
 
 func openExtractFileWith(open noFollowOpen, path string, mode os.FileMode) (*os.File, string, error) {
@@ -1022,7 +1058,7 @@ func writeExtractFile(path string, data []byte, mode os.FileMode) error {
 }
 
 func (x *XFile) writeExtractFile(path string, data []byte, mode os.FileMode) error {
-	fout, usedPath, err := openExtractFile(path, mode)
+	fout, usedPath, err := x.openMember(path, mode)
 	if err != nil {
 		return err
 	}
@@ -1652,6 +1688,11 @@ func (l *squashLayout) onDisk(path string) string {
 }
 
 func (x *XFile) createSymlink(path, linkName string) error {
+	err := x.checkExtension(path)
+	if err != nil {
+		return err
+	}
+
 	linkWrite.Lock()
 	defer linkWrite.Unlock()
 
@@ -2000,6 +2041,11 @@ func (x *XFile) plantedLinksInside(path string) error {
 }
 
 func (x *XFile) createHardLink(path, linkName string) error {
+	err := x.checkExtension(path)
+	if err != nil {
+		return err
+	}
+
 	linkWrite.Lock()
 	defer linkWrite.Unlock()
 
