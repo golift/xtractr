@@ -1,6 +1,8 @@
 package xtractr_test
 
 import (
+	"bytes"
+	"compress/zlib"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +41,56 @@ func TestBlockedExtensionBeforeWrite(t *testing.T) {
 		data, err = os.ReadFile(dest)
 		require.NoError(t, err)
 		require.Equal(t, "placeholder", string(data))
+	}
+}
+
+func TestBlockedExtensionPreservesExistingFile(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	writer := zlib.NewWriter(&buf)
+	_, err := writer.Write([]byte("replacement"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	for _, format := range []struct {
+		suffix  string
+		data    []byte
+		extract func(*xtractr.XFile) (uint64, []string, error)
+	}{
+		{".gz", makeGzipData(t, "replacement"), xtractr.ExtractGzip},
+		{".zlib", buf.Bytes(), xtractr.ExtractZlib},
+	} {
+		t.Run(format.suffix, func(t *testing.T) {
+			t.Parallel()
+
+			dest := filepath.Join(t.TempDir(), "notes.txt")
+			require.NoError(t, os.WriteFile(dest, []byte("original"), 0o600))
+			require.NoError(t, os.WriteFile(dest+format.suffix, format.data, 0o600))
+
+			_, files, err := format.extract(&xtractr.XFile{
+				FilePath: dest + format.suffix, OutputDir: filepath.Dir(dest), BlockedExtensions: []string{"txt"},
+			})
+			require.ErrorIs(t, err, xtractr.ErrBlockedExtension)
+			data, err := os.ReadFile(dest)
+			require.NoError(t, err)
+			require.Equal(t, "original", string(data))
+			require.Empty(t, files)
+		})
+	}
+}
+
+func TestBlockedExtensionWithColon(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"episode.mkv:notes.TXT", "notes.txt:metadata", "notes.txt. :metadata"} {
+		src, out := makeNestedFileTar(t, name)
+		_, _, err := xtractr.ExtractTar(&xtractr.XFile{
+			FilePath: src, OutputDir: out, BlockedExtensions: []string{"txt"},
+		})
+		require.ErrorIs(t, err, xtractr.ErrBlockedExtension, name)
+		require.NoFileExists(t, filepath.Join(out, name))
 	}
 }
 
@@ -97,16 +149,21 @@ func TestBlockedExtensionInISO(t *testing.T) {
 func TestBlockedExtensionOnLinks(t *testing.T) {
 	t.Parallel()
 
-	for _, hard := range []bool{true, false} {
+	for _, member := range []tarMember{
+		{name: "watch.cmd", link: "readme.txt", hard: true},
+		{name: "watch.cmd", link: "readme.txt"},
+		{name: "notes.txt:watch.cmd", link: "readme.txt", hard: true},
+		{name: "notes.txt:watch.cmd", link: "readme.txt"},
+	} {
 		src := filepath.Join(t.TempDir(), "sample.tar")
 		require.NoError(t, writeTarMembers(src, false, []tarMember{
-			{name: "readme.txt"}, {name: "watch.cmd", link: "readme.txt", hard: hard},
+			{name: "readme.txt"}, member,
 		}))
 		out := t.TempDir()
 		_, _, err := xtractr.ExtractTar(&xtractr.XFile{
 			FilePath: src, OutputDir: out, BlockedExtensions: []string{".CMD"},
 		})
 		require.ErrorIs(t, err, xtractr.ErrBlockedExtension)
-		require.NoFileExists(t, filepath.Join(out, "watch.cmd"))
+		require.NoFileExists(t, filepath.Join(out, member.name))
 	}
 }

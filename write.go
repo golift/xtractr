@@ -904,21 +904,30 @@ func (x *XFile) openAllowed(path string, flags int, mode os.FileMode) (*os.File,
 }
 
 func (x *XFile) checkExtension(path string) error {
-	// Compare the name Windows sees, ignoring a stream suffix and trailing dots and spaces.
-	name, _, _ := strings.Cut(filepath.Base(path), ":")
+	// A colon is literal on Unix but starts a stream suffix on Windows.
+	name := filepath.Base(path)
+	base, _, hasStream := strings.Cut(name, ":")
 
+	if x.hasBlockedExtension(name) || (hasStream && x.hasBlockedExtension(base)) {
+		return fmt.Errorf("%w: %q", ErrBlockedExtension, name)
+	}
+
+	return nil
+}
+
+func (x *XFile) hasBlockedExtension(name string) bool {
 	ext := strings.TrimPrefix(filepath.Ext(strings.TrimRight(name, " .")), ".")
 	if ext == "" {
-		return nil
+		return false
 	}
 
 	for _, blocked := range x.BlockedExtensions {
 		if strings.EqualFold(ext, strings.TrimPrefix(strings.TrimSpace(blocked), ".")) {
-			return fmt.Errorf("%w: %q", ErrBlockedExtension, filepath.Base(path))
+			return true
 		}
 	}
 
-	return nil
+	return false
 }
 
 func openExtractFileWith(open noFollowOpen, path string, mode os.FileMode) (*os.File, string, error) {

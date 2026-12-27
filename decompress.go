@@ -4,7 +4,6 @@ import (
 	"compress/bzip2"
 	"compress/gzip"
 	"fmt"
-	"os"
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/s2"
@@ -72,10 +71,10 @@ func ExtractZlib(xFile *XFile) (size uint64, filesList []string, err error) {
 	closeNamed(zipReader, &err)
 
 	if err != nil {
-		_ = os.Remove(file.Path)
+		return size, nil, err
 	}
 
-	return size, []string{file.Path}, err
+	return size, []string{file.Path}, nil
 }
 
 // ExtractLZMA extracts an lzma-compressed file. A single file.
@@ -331,8 +330,8 @@ func ExtractGzip(xFile *XFile) (size uint64, filesList []string, err error) {
 	closeNamed(zipReader, &err)
 
 	if err != nil {
-		_ = os.Remove(file.Path)
+		return size, nil, err
 	}
 
-	return size, []string{file.Path}, err
+	return size, []string{file.Path}, nil
 }
