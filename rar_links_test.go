@@ -215,6 +215,131 @@ func TestSkipExtensionRARReplacedLink(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(out, "a.exe"))
 }
 
+func TestExtractRARHardLinkSelf(t *testing.T) {
+	t.Parallel()
+
+	src := rewriteRAR5LinkTarget(t, "hardlink.rar", "b.mkv", "a.mkv")
+	out := t.TempDir()
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+
+	info, err := os.Lstat(filepath.Join(out, "a.mkv"))
+	require.NoError(t, err)
+	require.Zero(t, info.Mode()&os.ModeSymlink)
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "a.mkv")))
+}
+
+func TestExtractRARFileCopyDoesNotRewriteAliasedSibling(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	sibling := filepath.Join(out, "b.mkv")
+	dest := filepath.Join(out, "c.mkv")
+
+	require.NoError(t, os.WriteFile(sibling, []byte("keep sibling"), 0o600))
+	require.NoError(t, os.Link(sibling, dest))
+
+	_, _, _, err := xtractr.ExtractRAR(&xtractr.XFile{ //nolint:dogsled // the extracted files are checked on disk.
+		FilePath:  filepath.Join("test_data", "filecopy.rar"),
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Equal(t, rarLinkPayload, readExtracted(t, dest))
+	require.Equal(t, "keep sibling", readExtracted(t, sibling))
+
+	siblingInfo, err := os.Lstat(sibling)
+	require.NoError(t, err)
+	destInfo, err := os.Lstat(dest)
+	require.NoError(t, err)
+	require.False(t, os.SameFile(siblingInfo, destInfo))
+}
+
+func TestExtractRARFileCopyRejectsEscapedParent(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	out := filepath.Join(root, "out")
+	outside := filepath.Join(root, "outside")
+
+	require.NoError(t, os.MkdirAll(out, 0o750))
+	require.NoError(t, os.MkdirAll(outside, 0o750))
+
+	src := writeRAR5(t,
+		rar5Member{name: "a.mkv", data: []byte(rarLinkPayload)},
+		rar5Member{name: "sub/c.mkv", linkType: 5, target: "a.mkv"},
+	)
+
+	require.NoError(t, os.Symlink(outside, filepath.Join(out, "sub")))
+	victim := filepath.Join(outside, "c.mkv")
+	require.NoError(t, os.WriteFile(victim, []byte("outside"), 0o600))
+
+	_, _, _, err := xtractr.ExtractRAR(&xtractr.XFile{ //nolint:dogsled // only the error and victim matter here.
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.ErrorIs(t, err, xtractr.ErrInvalidPath)
+	require.Equal(t, "outside", readExtracted(t, victim))
+}
+
+func TestExtractRAREmptySymlinkIsNotExtracted(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	preexisting := filepath.Join(out, "empty.lnk")
+	require.NoError(t, os.WriteFile(preexisting, []byte("keep me"), 0o600))
+
+	src := writeRAR5(t,
+		rar5Member{name: "empty.lnk", linkType: 1},
+		rar5Member{name: "copy.mkv", linkType: 5, target: "empty.lnk"},
+	)
+	_, _, _, err := xtractr.ExtractRAR(&xtractr.XFile{ //nolint:dogsled // only the error matters here.
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.ErrorIs(t, err, xtractr.ErrLinkTarget)
+	require.Equal(t, "keep me", readExtracted(t, preexisting))
+}
+
+func TestExtractRARLongNameLinkTarget(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	long := filepath.Join(out, string(bytes.Repeat([]byte("n"), 300))+".mkv")
+
+	_, err := os.Lstat(long)
+	if !xtractr.IsErrNameTooLong(err) {
+		t.Skipf("filesystem accepted a 300-byte filename (got %v)", err)
+	}
+
+	src := writeRAR5(t,
+		rar5Member{name: filepath.Base(long), data: []byte(rarLinkPayload)},
+		rar5Member{name: "short.mkv", linkType: 4, target: filepath.Base(long)},
+		rar5Member{name: "copy.mkv", linkType: 5, target: filepath.Base(long)},
+	)
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Len(t, files, 3)
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "short.mkv")))
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "copy.mkv")))
+}
+
 func TestSkipExtensionRARLinkTarget(t *testing.T) {
 	t.Parallel()
 
@@ -290,7 +415,7 @@ func recomputeRAR5HeaderCRCs(t *testing.T, data []byte) {
 
 		var packed uint64
 		if flags&0x0002 != 0 {
-			packed, _, _ = rar5HeaderDataSize(t, flags, rest)
+			packed = rar5HeaderDataSize(t, flags, rest)
 		}
 
 		off = headerEnd + int(packed)
@@ -306,7 +431,7 @@ func rar5HeaderFlags(t *testing.T, body []byte) (uint64, uint64, []byte) {
 	return 0, flags, body[typeLen+flagLen:]
 }
 
-func rar5HeaderDataSize(t *testing.T, flags uint64, rest []byte) (uint64, int, []byte) {
+func rar5HeaderDataSize(t *testing.T, flags uint64, rest []byte) uint64 {
 	t.Helper()
 
 	off := 0
@@ -316,9 +441,9 @@ func rar5HeaderDataSize(t *testing.T, flags uint64, rest []byte) (uint64, int, [
 		off += n
 	}
 
-	size, n := rar5Uvarint(t, rest[off:])
+	size, _ := rar5Uvarint(t, rest[off:])
 
-	return size, off + n, rest[off+n:]
+	return size
 }
 
 func rar5Uvarint(t *testing.T, data []byte) (uint64, int) {

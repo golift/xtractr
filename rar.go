@@ -255,7 +255,7 @@ func rarHeaderError(err error, count int) error {
 
 func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 	files := []string{}
-	extracted := map[string]bool{}
+	extracted := map[string]string{}
 	x.skippedLinks = nil
 
 	for {
@@ -268,6 +268,8 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 			return files, fmt.Errorf("rarReader.Next: %w", err)
 		}
 
+		archivePath := x.clean(header.Name)
+
 		path, wrote, err := x.unrarMember(rarReader, header, extracted)
 		if err != nil {
 			return files, err
@@ -275,10 +277,11 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 
 		if wrote {
 			if len(x.skippedLinks) > 0 {
-				delete(x.skippedLinks, path) // A later entry can replace the skipped link.
+				delete(x.skippedLinks, archivePath) // A later entry can replace the skipped link.
+				delete(x.skippedLinks, path)
 			}
 
-			extracted[path] = true
+			extracted[archivePath] = path
 			files = append(files, path)
 		}
 	}
@@ -287,7 +290,7 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 }
 
 func (x *XFile) unrarMember(
-	rarReader *rardecode.ReadCloser, header *rardecode.FileHeader, extracted map[string]bool,
+	rarReader *rardecode.ReadCloser, header *rardecode.FileHeader, extracted map[string]string,
 ) (string, bool, error) {
 	file := &file{
 		Path:     x.clean(header.Name),
@@ -343,12 +346,18 @@ func (x *XFile) unrarMember(
 
 // unrarFile writes one RAR member. Hard links and identical-file copies have
 // no payload; writing them as regular files leaves empty stubs.
-func (x *XFile) unrarFile(header *rardecode.FileHeader, file *file, extracted map[string]bool) (uint64, error) {
+func (x *XFile) unrarFile(header *rardecode.FileHeader, file *file, extracted map[string]string) (uint64, error) {
 	switch header.LinkType {
 	case rardecode.LinkTypeHardLink:
 		return 0, x.unrarHardLink(file, extracted)
 	case rardecode.LinkTypeFileCopy:
 		return x.unrarFileCopy(file, extracted)
+	case rardecode.LinkTypeUnixSymlink, rardecode.LinkTypeWindowsSymlink, rardecode.LinkTypeWindowsJunction:
+		if file.Linkname == "" {
+			x.Printf("Warning: skipping symlink with empty target: %s", file.Path)
+
+			return 0, errSkipEntry
+		}
 	}
 
 	x.Debugf("Writing archived file: %s (packed: %d, unpacked: %d)",
@@ -357,24 +366,37 @@ func (x *XFile) unrarFile(header *rardecode.FileHeader, file *file, extracted ma
 	return x.write(file)
 }
 
-func (x *XFile) unrarHardLink(file *file, extracted map[string]bool) error {
-	err := x.mkDir(filepath.Dir(file.Path), file.Mtime)
+func (x *XFile) unrarHardLink(file *file, extracted map[string]string) error {
+	dest, err := x.rarDestPath(file.Path)
+	if err != nil {
+		return err
+	}
+
+	file.Path = dest
+
+	err = x.mkDir(filepath.Dir(file.Path), file.Mtime)
 	if err != nil {
 		return fmt.Errorf("making rar hard link parent dir: %w", err)
 	}
 
-	target, err := x.rarLinkTarget(file.Linkname)
+	archiveTarget, err := x.rarLinkTarget(file.Linkname)
 	if err != nil {
 		return err
 	}
 
-	if x.skipHardLink(file.Path, target) {
+	if x.skipHardLink(file.Path, archiveTarget) {
 		return errSkipEntry
 	}
 
-	err = x.requireRARExtracted(extracted, target, file.Linkname)
+	target, err := x.requireRARExtracted(extracted, archiveTarget, file.Linkname)
 	if err != nil {
 		return err
+	}
+
+	if file.Path == target {
+		x.Debugf("Skipping rar hard link onto its own target: %s", file.Path)
+
+		return nil
 	}
 
 	_, err = os.Lstat(target)
@@ -386,20 +408,32 @@ func (x *XFile) unrarHardLink(file *file, extracted map[string]bool) error {
 		return fmt.Errorf("%s: looking up rar hard link target: %w", x.FilePath, err)
 	}
 
-	return x.createHardLink(file.Path, file.Linkname)
+	rel, err := filepath.Rel(x.OutputDir, target)
+	if err != nil {
+		return fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, target)
+	}
+
+	return x.createHardLink(file.Path, rel)
 }
 
-func (x *XFile) unrarFileCopy(file *file, extracted map[string]bool) (uint64, error) {
-	target, err := x.rarLinkTarget(file.Linkname)
+func (x *XFile) unrarFileCopy(file *file, extracted map[string]string) (uint64, error) {
+	dest, err := x.rarDestPath(file.Path)
 	if err != nil {
 		return 0, err
 	}
 
-	if x.skipHardLink(file.Path, target) {
+	file.Path = dest
+
+	archiveTarget, err := x.rarLinkTarget(file.Linkname)
+	if err != nil {
+		return 0, err
+	}
+
+	if x.skipHardLink(file.Path, archiveTarget) {
 		return 0, errSkipEntry
 	}
 
-	err = x.requireRARExtracted(extracted, target, file.Linkname)
+	target, err := x.requireRARExtracted(extracted, archiveTarget, file.Linkname)
 	if err != nil {
 		return 0, err
 	}
@@ -413,86 +447,106 @@ func (x *XFile) unrarFileCopy(file *file, extracted map[string]bool) (uint64, er
 
 	x.Debugf("Writing archived file copy: %s => %s", file.Path, target)
 
-	return x.writeFileCopy(file, src, target)
+	return x.writeFileCopy(file, src)
 }
 
-// requireRARExtracted rejects a redirection whose target was not written in
-// this archive pass. A pre-existing file in OutputDir is not a substitute.
-func (x *XFile) requireRARExtracted(extracted map[string]bool, target, linkName string) error {
-	if extracted[target] {
-		return nil
+// requireRARExtracted returns the path written for target in this archive pass.
+// A pre-existing file in OutputDir is not a substitute.
+func (x *XFile) requireRARExtracted(extracted map[string]string, target, linkName string) (string, error) {
+	written, ok := extracted[target]
+	if !ok {
+		return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, linkName)
 	}
 
-	return fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, linkName)
+	return written, nil
 }
 
-// writeFileCopy writes an identical-file copy. If the destination already
-// shares the source inode, write would truncate the source, so the alias is
-// broken first or the bytes are snapshotted.
-func (x *XFile) writeFileCopy(file *file, src *os.File, target string) (uint64, error) {
-	alias, err := fileCopyDestAliases(file.Path, src)
+// rarDestPath checks that path stays inside OutputDir and applies the same
+// NAME_MAX fallback used when writing a regular member.
+func (x *XFile) rarDestPath(path string) (string, error) {
+	if !x.pathWithinOutput(path) || !x.resolvedWithinOutput(filepath.Dir(path)) || !x.resolvedWithinOutput(path) {
+		return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, path)
+	}
+
+	_, err := os.Lstat(path)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return path, nil
+	}
+
+	if !IsErrNameTooLong(err) {
+		return "", fmt.Errorf("%s: looking up rar destination: %w", x.FilePath, err)
+	}
+
+	short, err := TruncatePathForFS(path)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 
-	if alias && file.Path != target {
-		err = os.Remove(file.Path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, fmt.Errorf("%s: replacing rar file copy alias: %w", x.FilePath, err)
-		}
-
-		alias = false
+	if !x.pathWithinOutput(short) || !x.resolvedWithinOutput(short) {
+		return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, short)
 	}
 
-	if alias {
-		return x.writeFileCopySnapshot(file, src)
+	return short, nil
+}
+
+// writeFileCopy writes an identical-file copy through a fresh inode, then
+// renames it onto the destination. Truncating the destination in place would
+// also rewrite any other name that shares that inode.
+func (x *XFile) writeFileCopy(file *file, src *os.File) (uint64, error) {
+	parent := filepath.Dir(file.Path)
+
+	err := x.mkDir(parent, file.Mtime)
+	if err != nil {
+		return 0, fmt.Errorf("making rar file copy parent dir: %w", err)
 	}
 
+	tmp, err := os.CreateTemp(parent, ".xtractr_rar_copy_")
+	if err != nil {
+		return 0, fmt.Errorf("%s: creating rar file copy: %w", x.FilePath, err)
+	}
+
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	_ = os.Remove(tmpPath)
+
+	defer os.Remove(tmpPath)
+
+	dest := file.Path
+	file.Path = tmpPath
 	file.Data = src
 
-	return x.write(file)
+	size, err := x.write(file)
+	if err != nil {
+		file.Path = dest
+
+		return size, err
+	}
+
+	err = renameOver(tmpPath, dest)
+	if err != nil {
+		file.Path = dest
+
+		return size, fmt.Errorf("%s: placing rar file copy: %w", x.FilePath, err)
+	}
+
+	x.renameWritten(tmpPath, dest)
+	x.noteArchiveOutput(dest, size)
+	file.Path = dest
+
+	return size, nil
 }
 
-func fileCopyDestAliases(path string, src *os.File) (bool, error) {
-	dest, err := os.Lstat(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, nil
+func (x *XFile) renameWritten(oldPath, newPath string) {
+	plantedMu.Lock()
+	defer plantedMu.Unlock()
+
+	for idx := len(x.written) - 1; idx >= 0; idx-- {
+		if x.written[idx] == oldPath {
+			x.written[idx] = newPath
+
+			return
 		}
-
-		return false, fmt.Errorf("looking up rar file copy destination: %w", err)
 	}
-
-	srcInfo, err := src.Stat()
-	if err != nil {
-		return false, fmt.Errorf("stat rar file copy source: %w", err)
-	}
-
-	return dest.Mode().IsRegular() && os.SameFile(dest, srcInfo), nil
-}
-
-func (x *XFile) writeFileCopySnapshot(file *file, src *os.File) (uint64, error) {
-	tmp, err := os.CreateTemp("", "xtractr-rar-copy-")
-	if err != nil {
-		return 0, fmt.Errorf("%s: creating rar file copy snapshot: %w", x.FilePath, err)
-	}
-
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-
-	_, err = io.Copy(tmp, src)
-	if err != nil {
-		return 0, fmt.Errorf("%s: saving rar file copy snapshot: %w", x.FilePath, err)
-	}
-
-	_, err = tmp.Seek(0, io.SeekStart)
-	if err != nil {
-		return 0, fmt.Errorf("%s: rewinding rar file copy snapshot: %w", x.FilePath, err)
-	}
-
-	file.Data = tmp
-
-	return x.write(file)
 }
 
 // rarLinkTarget resolves a RAR5 redirection target with the same path checks
