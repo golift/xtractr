@@ -462,6 +462,8 @@ func (x *XFile) keepRARHardLinkOnSymlink(dest, target string, targetInfo os.File
 		return fmt.Errorf("%s: looking up rar hard link: %w", x.FilePath, err)
 	}
 
+	destInfo = pinFileInfo(destInfo)
+
 	if destInfo.Mode()&os.ModeSymlink != 0 {
 		return nil
 	}
@@ -471,12 +473,24 @@ func (x *XFile) keepRARHardLinkOnSymlink(dest, target string, targetInfo os.File
 		return fmt.Errorf("%s: replacing followed rar hard link: %w", x.FilePath, err)
 	}
 
+	x.uncountExtracted()
+
 	rel, err := filepath.Rel(filepath.Dir(dest), target)
 	if err != nil {
 		return fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, target)
 	}
 
 	return x.createSymlink(dest, rel)
+}
+
+// pinFileInfo loads a Lstat result's identity. On Windows, Lstat defers that
+// lookup until SameFile, which would otherwise read whatever the path names later.
+func pinFileInfo(info os.FileInfo) os.FileInfo {
+	if info != nil {
+		_ = os.SameFile(info, info)
+	}
+
+	return info
 }
 
 func rarSameExtractedFile(dest, target string) (bool, error) {
@@ -502,7 +516,7 @@ func rarSameExtractedFile(dest, target string) (bool, error) {
 		return false, fmt.Errorf("looking up rar hard link target: %w", err)
 	}
 
-	return os.SameFile(destInfo, targetInfo), nil
+	return os.SameFile(pinFileInfo(destInfo), pinFileInfo(targetInfo)), nil
 }
 
 func (x *XFile) unrarFileCopy(file *file, extracted map[string]rarMemberRef) (uint64, error) {
@@ -586,6 +600,7 @@ func (x *XFile) rememberRARMember(extracted map[string]rarMemberRef, archivePath
 		return
 	}
 
+	info = pinFileInfo(info)
 	path := written
 
 	if info.Mode()&os.ModeSymlink == 0 {
@@ -595,7 +610,7 @@ func (x *XFile) rememberRARMember(extracted map[string]rarMemberRef, archivePath
 
 			resolvedInfo, statErr := os.Lstat(path)
 			if statErr == nil {
-				info = resolvedInfo
+				info = pinFileInfo(resolvedInfo)
 			}
 		}
 	}
@@ -614,7 +629,7 @@ func (x *XFile) requireRARExtracted(extracted map[string]rarMemberRef, target, l
 
 	if ref.info != nil {
 		info, err := os.Lstat(ref.path)
-		if err != nil || !os.SameFile(info, ref.info) {
+		if err != nil || !os.SameFile(pinFileInfo(info), ref.info) {
 			return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, linkName)
 		}
 	}
@@ -704,7 +719,7 @@ func (x *XFile) recordedRARCopyTemp(path string) (outputFile, error) {
 		return outputFile{}, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, path)
 	}
 
-	return outputFile{path: path, info: info}, nil
+	return outputFile{path: path, info: pinFileInfo(info)}, nil
 }
 
 func (x *XFile) reserveRARCopyTemp(parent string) (string, error) {
@@ -751,7 +766,7 @@ func (x *XFile) placeRARFileCopy(tmp outputFile, dest string) error {
 		return fmt.Errorf("%s: looking up rar file copy: %w", x.FilePath, err)
 	}
 
-	if !tmpInfo.Mode().IsRegular() || tmp.info == nil || !os.SameFile(tmpInfo, tmp.info) {
+	if !tmpInfo.Mode().IsRegular() || tmp.info == nil || !os.SameFile(pinFileInfo(tmpInfo), tmp.info) {
 		return fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, tmp.path)
 	}
 
@@ -826,6 +841,8 @@ func (x *XFile) openExtractedRegular(target string, extracted map[string]rarMemb
 		return nil, fmt.Errorf("%s: looking up rar file copy target: %w", x.FilePath, err)
 	}
 
+	before = pinFileInfo(before)
+
 	target, before, err = x.regularCopyTarget(target, before, extracted)
 	if err != nil {
 		return nil, err
@@ -867,6 +884,8 @@ func (x *XFile) regularCopyTarget(
 		if err != nil {
 			return "", nil, fmt.Errorf("%s: looking up rar file copy target: %w", x.FilePath, err)
 		}
+
+		before = pinFileInfo(before)
 	}
 
 	if !before.Mode().IsRegular() {
@@ -894,13 +913,19 @@ func (x *XFile) resolveExtractedFallback(target string, extracted map[string]rar
 		return "", fmt.Errorf("%s: looking up rar file copy target: %w", x.FilePath, err)
 	}
 
+	resolvedInfo = pinFileInfo(resolvedInfo)
+
 	for _, ref := range extracted {
-		if ref.info != nil && os.SameFile(ref.info, resolvedInfo) {
-			return resolved, nil
+		if ref.info != nil {
+			if os.SameFile(ref.info, resolvedInfo) {
+				return resolved, nil
+			}
+
+			continue
 		}
 
 		info, statErr := os.Lstat(ref.path)
-		if statErr == nil && os.SameFile(info, resolvedInfo) {
+		if statErr == nil && os.SameFile(pinFileInfo(info), resolvedInfo) {
 			return resolved, nil
 		}
 	}

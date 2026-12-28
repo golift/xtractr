@@ -55,6 +55,7 @@ func TestRARCopyTempRemoveKeepsRedirectedParent(t *testing.T) {
 
 	info, err := os.Lstat(tmp)
 	require.NoError(t, err)
+	require.True(t, os.SameFile(info, info))
 
 	err = os.Rename(sub, filepath.Join(out, "aside"))
 	require.NoError(t, err)
@@ -85,6 +86,7 @@ func TestPlaceRARFileCopyRejectsReplacedTemp(t *testing.T) {
 
 	info, err := os.Lstat(tmp)
 	require.NoError(t, err)
+	require.True(t, os.SameFile(info, info))
 
 	aside := filepath.Join(out, "aside")
 	require.NoError(t, os.Rename(tmp, aside))
@@ -98,6 +100,45 @@ func TestPlaceRARFileCopyRejectsReplacedTemp(t *testing.T) {
 	data, err := os.ReadFile(tmp)
 	require.NoError(t, err)
 	require.Equal(t, "someone else's", string(data))
+}
+
+func TestResolveExtractedFallbackKeepsRecordedIdentity(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	one := filepath.Join(out, "one")
+	two := filepath.Join(out, "two")
+
+	require.NoError(t, os.MkdirAll(one, 0o750))
+	require.NoError(t, os.MkdirAll(two, 0o750))
+
+	original := filepath.Join(one, "a.mkv")
+	require.NoError(t, os.WriteFile(original, []byte("extracted"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(two, "a.mkv"), []byte("preexisting"), 0o600))
+
+	alias := filepath.Join(out, "alias")
+
+	err := os.Symlink(one, alias)
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	recorded := filepath.Join(alias, "a.mkv")
+	info, err := os.Lstat(recorded)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(info, info))
+
+	require.NoError(t, os.Remove(alias))
+	require.NoError(t, os.Symlink(two, alias))
+
+	link := filepath.Join(out, "copy.lnk")
+	require.NoError(t, os.Symlink(filepath.Join("alias", "a.mkv"), link))
+
+	xFile := &XFile{FilePath: "archive.rar", OutputDir: out}
+	_, err = xFile.resolveExtractedFallback(link, map[string]rarMemberRef{
+		recorded: {path: recorded, info: info},
+	})
+	require.ErrorIs(t, err, ErrLinkTarget)
 }
 
 func TestOpenExtractedRegularFollowsHardLinkFallback(t *testing.T) {

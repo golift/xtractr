@@ -441,6 +441,36 @@ func TestExtractRARHardLinkToSymlinkKeepsLink(t *testing.T) {
 	require.Equal(t, "preexisting payload", readExtracted(t, hard))
 }
 
+func TestExtractRARHardLinkToSymlinkHonorsMaxFiles(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	preexisting := filepath.Join(out, "preexisting.mkv")
+	require.NoError(t, os.WriteFile(preexisting, []byte("preexisting payload"), 0o600))
+
+	err := os.Symlink("preexisting.mkv", filepath.Join(out, "probe"))
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	require.NoError(t, os.Remove(filepath.Join(out, "probe")))
+
+	src := writeRAR5(t,
+		rar5Member{name: "a.lnk", linkType: 1, target: "preexisting.mkv"},
+		rar5Member{name: "b.lnk", linkType: 4, target: "a.lnk"},
+	)
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+		MaxFiles:  2,
+	})
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	require.Equal(t, "preexisting payload", readExtracted(t, filepath.Join(out, "b.lnk")))
+}
+
 func TestExtractRARCopyAfterParentSymlinkSwap(t *testing.T) {
 	t.Parallel()
 
