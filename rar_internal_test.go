@@ -38,3 +38,32 @@ func TestTryRARCopiesProgress(t *testing.T) {
 	require.NotSame(t, stale, xFile.prog, "passwordless extract must install the attempt tracker")
 	require.Equal(t, size, xFile.prog.Wrote)
 }
+
+func TestOpenExtractedRegularFollowsHardLinkFallback(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	target := filepath.Join(out, "a.mkv")
+	fallback := filepath.Join(out, "b.mkv")
+
+	require.NoError(t, os.WriteFile(target, []byte("the movie data"), 0o600))
+
+	err := os.Symlink("a.mkv", fallback)
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	xFile := &XFile{FilePath: "archive.rar", OutputDir: out}
+	src, err := xFile.openExtractedRegular(fallback, map[string]string{
+		target:   target,
+		fallback: fallback,
+	})
+	require.NoError(t, err)
+
+	defer src.Close()
+
+	data := make([]byte, 14)
+	n, err := src.Read(data)
+	require.NoError(t, err)
+	require.Equal(t, "the movie data", string(data[:n]))
+}

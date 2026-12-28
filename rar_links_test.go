@@ -340,6 +340,64 @@ func TestExtractRARLongNameLinkTarget(t *testing.T) {
 	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "copy.mkv")))
 }
 
+func TestExtractRARHardLinkThroughDirSymlink(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	realDir := filepath.Join(out, "real")
+	require.NoError(t, os.MkdirAll(realDir, 0o750))
+
+	err := os.Symlink(realDir, filepath.Join(out, "alias"))
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	src := writeRAR5(t,
+		rar5Member{name: "real/a.mkv", data: []byte(rarLinkPayload)},
+		rar5Member{name: "alias/a.mkv", linkType: 4, target: "real/a.mkv"},
+	)
+	_, _, _, err = xtractr.ExtractRAR(&xtractr.XFile{ //nolint:dogsled // the extracted file is checked on disk.
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+
+	info, err := os.Lstat(filepath.Join(realDir, "a.mkv"))
+	require.NoError(t, err)
+	require.Zero(t, info.Mode()&os.ModeSymlink)
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(realDir, "a.mkv")))
+}
+
+func TestSkipExtensionRARLongSkippedLink(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	long := filepath.Join(out, string(bytes.Repeat([]byte("n"), 300))+".mkv")
+
+	_, err := os.Lstat(long)
+	if !xtractr.IsErrNameTooLong(err) {
+		t.Skipf("filesystem accepted a 300-byte filename (got %v)", err)
+	}
+
+	src := writeRAR5(t,
+		rar5Member{name: "a.exe", data: []byte(rarLinkPayload)},
+		rar5Member{name: filepath.Base(long), linkType: 4, target: "a.exe"},
+		rar5Member{name: "copy.mkv", linkType: 5, target: filepath.Base(long)},
+	)
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:       src,
+		OutputDir:      out,
+		FileMode:       xtractr.DefaultFileMode,
+		DirMode:        xtractr.DefaultDirMode,
+		SkipExtensions: []string{"exe"},
+	})
+	require.NoError(t, err)
+	require.Empty(t, files)
+	require.NoFileExists(t, filepath.Join(out, "copy.mkv"))
+}
+
 func TestSkipExtensionRARLinkTarget(t *testing.T) {
 	t.Parallel()
 
