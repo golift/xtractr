@@ -141,6 +141,67 @@ func TestResolveExtractedFallbackKeepsRecordedIdentity(t *testing.T) {
 	require.ErrorIs(t, err, ErrLinkTarget)
 }
 
+func TestOpenExtractedRegularRejectsReplacedTarget(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	target := filepath.Join(out, "a.mkv")
+	require.NoError(t, os.WriteFile(target, []byte("extracted"), 0o600))
+
+	info, err := os.Lstat(target)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(info, info))
+
+	require.NoError(t, os.Rename(target, filepath.Join(out, "aside.mkv")))
+	require.NoError(t, os.WriteFile(target, []byte("preexisting"), 0o600))
+
+	xFile := &XFile{FilePath: "archive.rar", OutputDir: out}
+
+	src, err := xFile.openExtractedRegular(rarMemberRef{path: target, info: info}, nil)
+	if src != nil {
+		_ = src.Close()
+	}
+
+	require.ErrorIs(t, err, ErrLinkTarget)
+}
+
+func TestLinkExtractedHardLinkRejectsReplacedTarget(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	target := filepath.Join(out, "a.mkv")
+	dest := filepath.Join(out, "b.mkv")
+
+	require.NoError(t, os.WriteFile(target, []byte("extracted"), 0o600))
+
+	info, err := os.Lstat(target)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(info, info))
+
+	require.NoError(t, os.Rename(target, filepath.Join(out, "aside.mkv")))
+	require.NoError(t, os.WriteFile(target, []byte("preexisting"), 0o600))
+
+	xFile := &XFile{
+		FilePath:  "archive.rar",
+		OutputDir: out,
+		FileMode:  DefaultFileMode,
+		DirMode:   DefaultDirMode,
+	}
+	err = xFile.linkExtractedHardLink(&file{Path: dest, Linkname: "a.mkv"}, rarMemberRef{path: target, info: info})
+	require.ErrorIs(t, err, ErrLinkTarget)
+	require.NoFileExists(t, dest)
+	require.Equal(t, "preexisting", readInternal(t, target))
+}
+
+func readInternal(t *testing.T, path string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	return string(data)
+}
+
 func TestOpenExtractedRegularFollowsHardLinkFallback(t *testing.T) {
 	t.Parallel()
 
@@ -156,7 +217,7 @@ func TestOpenExtractedRegularFollowsHardLinkFallback(t *testing.T) {
 	}
 
 	xFile := &XFile{FilePath: "archive.rar", OutputDir: out}
-	src, err := xFile.openExtractedRegular(fallback, map[string]rarMemberRef{
+	src, err := xFile.openExtractedRegular(rarMemberRef{path: fallback}, map[string]rarMemberRef{
 		target:   {path: target},
 		fallback: {path: fallback},
 	})

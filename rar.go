@@ -390,16 +390,24 @@ func (x *XFile) unrarHardLink(file *file, extracted map[string]rarMemberRef) err
 		return errSkipEntry
 	}
 
-	target, err := x.requireRARExtracted(extracted, archiveTarget, file.Linkname)
+	ref, err := x.requireRARExtracted(extracted, archiveTarget, file.Linkname)
 	if err != nil {
 		return err
 	}
 
-	return x.linkExtractedHardLink(file, target)
+	return x.linkExtractedHardLink(file, ref)
 }
 
-func (x *XFile) linkExtractedHardLink(file *file, target string) error {
-	same, err := rarSameExtractedFile(file.Path, target)
+func (x *XFile) linkExtractedHardLink(file *file, ref rarMemberRef) error {
+	linkWrite.Lock()
+	defer linkWrite.Unlock()
+
+	err := x.checkRARMemberIdentity(ref, file.Linkname)
+	if err != nil {
+		return err
+	}
+
+	same, err := rarSameExtractedFile(file.Path, ref.path)
 	if err != nil {
 		return err
 	}
@@ -410,7 +418,7 @@ func (x *XFile) linkExtractedHardLink(file *file, target string) error {
 		return nil
 	}
 
-	targetInfo, err := os.Lstat(target)
+	targetInfo, err := os.Lstat(ref.path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("%s: %w: %s => %s", x.FilePath, ErrLinkTarget, file.Path, file.Linkname)
@@ -419,17 +427,17 @@ func (x *XFile) linkExtractedHardLink(file *file, target string) error {
 		return fmt.Errorf("%s: looking up rar hard link target: %w", x.FilePath, err)
 	}
 
-	rel, err := x.rarHardLinkRel(target)
+	rel, err := x.rarHardLinkRel(ref.path)
 	if err != nil {
 		return err
 	}
 
-	err = x.createHardLink(file.Path, rel)
+	err = x.createHardLinkLocked(file.Path, rel)
 	if err != nil {
 		return err
 	}
 
-	return x.keepRARHardLinkOnSymlink(file.Path, target, targetInfo)
+	return x.keepRARHardLinkOnSymlinkLocked(file.Path, ref.path, pinFileInfo(targetInfo))
 }
 
 // rarHardLinkRel returns target relative to OutputDir. Parent directories are
@@ -449,10 +457,10 @@ func (x *XFile) rarHardLinkRel(target string) (string, error) {
 	return rel, nil
 }
 
-// keepRARHardLinkOnSymlink repairs a hard link whose target was a symlink.
+// keepRARHardLinkOnSymlinkLocked repairs a hard link whose target was a symlink.
 // Darwin's os.Link follows that symlink and would otherwise bind the referent,
-// including a file this archive never extracted.
-func (x *XFile) keepRARHardLinkOnSymlink(dest, target string, targetInfo os.FileInfo) error {
+// including a file this archive never extracted. The caller holds linkWrite.
+func (x *XFile) keepRARHardLinkOnSymlinkLocked(dest, target string, targetInfo os.FileInfo) error {
 	if targetInfo.Mode()&os.ModeSymlink == 0 {
 		return nil
 	}
@@ -468,7 +476,12 @@ func (x *XFile) keepRARHardLinkOnSymlink(dest, target string, targetInfo os.File
 		return nil
 	}
 
-	err = outputFile{path: dest, info: destInfo}.byName(os.Remove)
+	current, err := os.Lstat(dest)
+	if err != nil || !os.SameFile(pinFileInfo(current), destInfo) {
+		return fmt.Errorf("%s: %w: %s no longer names the file written", x.FilePath, ErrInvalidPath, dest)
+	}
+
+	err = os.Remove(dest)
 	if err != nil {
 		return fmt.Errorf("%s: replacing followed rar hard link: %w", x.FilePath, err)
 	}
@@ -480,7 +493,7 @@ func (x *XFile) keepRARHardLinkOnSymlink(dest, target string, targetInfo os.File
 		return fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, target)
 	}
 
-	return x.createSymlink(dest, rel)
+	return x.createSymlinkLocked(dest, rel)
 }
 
 // pinFileInfo loads a Lstat result's identity. On Windows, Lstat defers that
@@ -538,17 +551,17 @@ func (x *XFile) unrarFileCopy(file *file, extracted map[string]rarMemberRef) (ui
 		return 0, errSkipEntry
 	}
 
-	target, err := x.requireRARExtracted(extracted, archiveTarget, file.Linkname)
+	ref, err := x.requireRARExtracted(extracted, archiveTarget, file.Linkname)
 	if err != nil {
 		return 0, err
 	}
 
-	src, err := x.openExtractedRegular(target, extracted)
+	src, err := x.openExtractedRegular(ref, extracted)
 	if err != nil {
 		return 0, err
 	}
 
-	x.Debugf("Writing archived file copy: %s => %s", file.Path, target)
+	x.Debugf("Writing archived file copy: %s => %s", file.Path, ref.path)
 
 	tmp, dest, size, err := x.writeFileCopyTemp(file, src)
 	closeErr := src.Close()
@@ -618,23 +631,39 @@ func (x *XFile) rememberRARMember(extracted map[string]rarMemberRef, archivePath
 	extracted[archivePath] = rarMemberRef{path: path, info: info}
 }
 
-// requireRARExtracted returns the path written for target in this archive pass.
+// requireRARExtracted returns the member written for target in this archive pass.
 // A pre-existing file in OutputDir is not a substitute, and the recorded file
 // identity must still match.
-func (x *XFile) requireRARExtracted(extracted map[string]rarMemberRef, target, linkName string) (string, error) {
+func (x *XFile) requireRARExtracted(
+	extracted map[string]rarMemberRef, target, linkName string,
+) (rarMemberRef, error) {
 	ref, ok := extracted[target]
 	if !ok {
-		return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, linkName)
+		return rarMemberRef{}, fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, linkName)
 	}
 
-	if ref.info != nil {
-		info, err := os.Lstat(ref.path)
-		if err != nil || !os.SameFile(pinFileInfo(info), ref.info) {
-			return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, linkName)
-		}
+	err := x.checkRARMemberIdentity(ref, linkName)
+	if err != nil {
+		return rarMemberRef{}, err
 	}
 
-	return ref.path, nil
+	return ref, nil
+}
+
+// checkRARMemberIdentity reports whether ref.path still names the file recorded
+// for this archive pass. Callers that create a link or open a copy source repeat
+// this check while holding linkWrite.
+func (x *XFile) checkRARMemberIdentity(ref rarMemberRef, linkName string) error {
+	if ref.info == nil {
+		return nil
+	}
+
+	info, err := os.Lstat(ref.path)
+	if err != nil || !os.SameFile(pinFileInfo(info), ref.info) {
+		return fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, linkName)
+	}
+
+	return nil
 }
 
 // rarDestPath checks that path stays inside OutputDir and applies the same
@@ -830,8 +859,19 @@ func (x *XFile) rarLinkTarget(linkName string) (string, error) {
 }
 
 // openExtractedRegular opens a previously extracted regular file without
-// following a replacement symlink.
-func (x *XFile) openExtractedRegular(target string, extracted map[string]rarMemberRef) (*os.File, error) {
+// following a replacement symlink. Validation and open run under linkWrite so
+// another extract cannot swap the recorded target first.
+func (x *XFile) openExtractedRegular(ref rarMemberRef, extracted map[string]rarMemberRef) (*os.File, error) {
+	linkWrite.RLock()
+	defer linkWrite.RUnlock()
+
+	err := x.checkRARMemberIdentity(ref, ref.path)
+	if err != nil {
+		return nil, err
+	}
+
+	target := ref.path
+
 	before, err := os.Lstat(target)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -848,6 +888,10 @@ func (x *XFile) openExtractedRegular(target string, extracted map[string]rarMemb
 		return nil, err
 	}
 
+	return x.openRecordedRegular(ref, target, before)
+}
+
+func (x *XFile) openRecordedRegular(ref rarMemberRef, target string, before os.FileInfo) (*os.File, error) {
 	src, err := os.Open(target)
 	if err != nil {
 		return nil, fmt.Errorf("%s: opening rar file copy target: %w", x.FilePath, err)
@@ -864,6 +908,12 @@ func (x *XFile) openExtractedRegular(target string, extracted map[string]rarMemb
 		_ = src.Close()
 
 		return nil, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, target)
+	}
+
+	if ref.info != nil && ref.info.Mode().IsRegular() && !os.SameFile(ref.info, after) {
+		_ = src.Close()
+
+		return nil, fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, ref.path)
 	}
 
 	return src, nil
