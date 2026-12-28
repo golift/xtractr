@@ -555,12 +555,10 @@ func TestSkipExtensionRetainsVolumesWithPasswords(t *testing.T) {
 }
 
 func TestSkipExtensionRelativeNestedSource(t *testing.T) {
-	t.Parallel()
+	t.Chdir(t.TempDir())
 
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
-	dir, err := filepath.Rel(cwd, t.TempDir())
-	require.NoError(t, err)
+	dir := "job"
+	require.NoError(t, os.Mkdir(dir, 0o750))
 
 	outer := filepath.Join(dir, "outer.zip")
 	writeZip(t, outer, map[string][]byte{"inner.zip": zipBytes(t, map[string][]byte{"setup.exe": []byte("skip")})})
