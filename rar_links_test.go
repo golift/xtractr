@@ -398,6 +398,36 @@ func TestSkipExtensionRARLongSkippedLink(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(out, "copy.mkv"))
 }
 
+func TestExtractRARCopyAfterParentSymlinkSwap(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(out, "one"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(out, "two"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(out, "two", "a.mkv"), []byte("preexisting-two"), 0o600))
+
+	err := os.Symlink("one", filepath.Join(out, "alias"))
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	src := writeRAR5(t,
+		rar5Member{name: "alias/a.mkv", data: []byte(rarLinkPayload)},
+		rar5Member{name: "alias", linkType: 1, target: "two"},
+		rar5Member{name: "copy.mkv", linkType: 5, target: "alias/a.mkv"},
+	)
+	_, _, _, err = xtractr.ExtractRAR(&xtractr.XFile{ //nolint:dogsled // the copied payload is checked on disk.
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "one", "a.mkv")))
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "copy.mkv")))
+	require.Equal(t, "preexisting-two", readExtracted(t, filepath.Join(out, "two", "a.mkv")))
+}
+
 func TestSkipExtensionRARLinkTarget(t *testing.T) {
 	t.Parallel()
 

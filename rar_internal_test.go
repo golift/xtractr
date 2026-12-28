@@ -54,9 +54,9 @@ func TestOpenExtractedRegularFollowsHardLinkFallback(t *testing.T) {
 	}
 
 	xFile := &XFile{FilePath: "archive.rar", OutputDir: out}
-	src, err := xFile.openExtractedRegular(fallback, map[string]string{
-		target:   target,
-		fallback: fallback,
+	src, err := xFile.openExtractedRegular(fallback, map[string]rarMemberRef{
+		target:   {path: target},
+		fallback: {path: fallback},
 	})
 	require.NoError(t, err)
 
