@@ -255,6 +255,7 @@ func rarHeaderError(err error, count int) error {
 
 func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 	files := []string{}
+	x.skippedLinks = nil
 
 	for {
 		header, err := rarReader.Next()
@@ -266,55 +267,190 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 			return files, fmt.Errorf("rarReader.Next: %w", err)
 		}
 
-		file := &file{
-			Path:     x.clean(header.Name),
-			Data:     rarReader,
-			FileMode: header.Mode(),
-			Mtime:    header.ModificationTime,
-			Atime:    header.AccessTime,
-			Linkname: header.LinkTarget,
-		}
-
-		// RAR5 stores symlink targets in a redirection record (not file payload).
-		// Mode() already flags unix/windows symlinks; junctions still need ModeSymlink.
-		switch header.LinkType {
-		case rardecode.LinkTypeUnixSymlink, rardecode.LinkTypeWindowsSymlink, rardecode.LinkTypeWindowsJunction:
-			file.FileMode |= os.ModeSymlink
-		}
-
-		if !x.pathWithinOutput(file.Path) {
-			// The file being written is trying to write outside of our base path. Malicious archive?
-			return files, fmt.Errorf("%s: %w: %s != %s (from: %s)",
-				x.FilePath, ErrInvalidPath, file.Path, x.OutputDir, header.Name)
-		}
-
-		if header.IsDir {
-			x.Debugf("Writing archived directory: %s", file.Path)
-
-			err = x.mkDir(file.Path, header.ModificationTime)
-			if err != nil {
-				return files, fmt.Errorf("making rar file dir: %w", err)
-			}
-
-			continue
-		}
-
-		if x.skipExtension(file.Path) {
-			continue
-		}
-
-		x.Debugf("Writing archived file: %s (packed: %d, unpacked: %d)",
-			file.Path, header.PackedSize, header.UnPackedSize)
-
-		fSize, err := x.write(file)
+		path, wrote, err := x.unrarMember(rarReader, header)
 		if err != nil {
 			return files, err
 		}
 
-		files = append(files, file.Path)
-		x.Debugf("Wrote archived file: %s (%d bytes), total: %d files and %d bytes",
-			file.Path, fSize, x.prog.Files, x.prog.Wrote)
+		if wrote {
+			files = append(files, path)
+		}
 	}
 
 	return x.cleanup(files)
+}
+
+func (x *XFile) unrarMember(rarReader *rardecode.ReadCloser, header *rardecode.FileHeader) (string, bool, error) {
+	file := &file{
+		Path:     x.clean(header.Name),
+		Data:     rarReader,
+		FileMode: header.Mode(),
+		Mtime:    header.ModificationTime,
+		Atime:    header.AccessTime,
+		Linkname: header.LinkTarget,
+	}
+
+	// RAR5 stores symlink targets in a redirection record (not file payload).
+	// Mode() already flags unix/windows symlinks; junctions still need ModeSymlink.
+	switch header.LinkType {
+	case rardecode.LinkTypeUnixSymlink, rardecode.LinkTypeWindowsSymlink, rardecode.LinkTypeWindowsJunction:
+		file.FileMode |= os.ModeSymlink
+	}
+
+	if !x.pathWithinOutput(file.Path) {
+		// The file being written is trying to write outside of our base path. Malicious archive?
+		return "", false, fmt.Errorf("%s: %w: %s != %s (from: %s)",
+			x.FilePath, ErrInvalidPath, file.Path, x.OutputDir, header.Name)
+	}
+
+	if header.IsDir {
+		x.Debugf("Writing archived directory: %s", file.Path)
+
+		err := x.mkDir(file.Path, header.ModificationTime)
+		if err != nil {
+			return "", false, fmt.Errorf("making rar file dir: %w", err)
+		}
+
+		return "", false, nil
+	}
+
+	if x.skipExtension(file.Path) {
+		return "", false, nil
+	}
+
+	fSize, err := x.unrarFile(header, file)
+	if errors.Is(err, errSkipEntry) {
+		return "", false, nil
+	}
+
+	if err != nil {
+		return "", false, err
+	}
+
+	x.Debugf("Wrote archived file: %s (%d bytes), total: %d files and %d bytes",
+		file.Path, fSize, x.prog.Files, x.prog.Wrote)
+
+	return file.Path, true, nil
+}
+
+// unrarFile writes one RAR member. Hard links and identical-file copies have
+// no payload; writing them as regular files leaves empty stubs.
+func (x *XFile) unrarFile(header *rardecode.FileHeader, file *file) (uint64, error) {
+	switch header.LinkType {
+	case rardecode.LinkTypeHardLink:
+		return 0, x.unrarHardLink(file)
+	case rardecode.LinkTypeFileCopy:
+		return x.unrarFileCopy(file)
+	}
+
+	x.Debugf("Writing archived file: %s (packed: %d, unpacked: %d)",
+		file.Path, header.PackedSize, header.UnPackedSize)
+
+	return x.write(file)
+}
+
+func (x *XFile) unrarHardLink(file *file) error {
+	err := x.mkDir(filepath.Dir(file.Path), file.Mtime)
+	if err != nil {
+		return fmt.Errorf("making rar hard link parent dir: %w", err)
+	}
+
+	target, err := x.rarLinkTarget(file.Linkname)
+	if err != nil {
+		return err
+	}
+
+	if x.skipHardLink(file.Path, target) {
+		return errSkipEntry
+	}
+
+	_, err = os.Lstat(target)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s: %w: %s => %s", x.FilePath, ErrLinkTarget, file.Path, file.Linkname)
+		}
+
+		return fmt.Errorf("%s: looking up rar hard link target: %w", x.FilePath, err)
+	}
+
+	return x.createHardLink(file.Path, file.Linkname)
+}
+
+func (x *XFile) unrarFileCopy(file *file) (uint64, error) {
+	target, err := x.rarLinkTarget(file.Linkname)
+	if err != nil {
+		return 0, err
+	}
+
+	if x.skipHardLink(file.Path, target) {
+		return 0, errSkipEntry
+	}
+
+	src, err := x.openExtractedRegular(target)
+	if err != nil {
+		return 0, err
+	}
+
+	defer src.Close()
+
+	file.Data = src
+	x.Debugf("Writing archived file copy: %s => %s", file.Path, target)
+
+	return x.write(file)
+}
+
+// rarLinkTarget resolves a RAR5 redirection target with the same path checks
+// used for tar hard links.
+func (x *XFile) rarLinkTarget(linkName string) (string, error) {
+	if linkName == "" {
+		return "", fmt.Errorf("%s: %w: empty rar link target", x.FilePath, ErrLinkTarget)
+	}
+
+	if filepath.IsAbs(linkName) {
+		return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, linkName)
+	}
+
+	target := x.clean(linkName)
+	if !x.pathWithinOutput(target) || !x.resolvedWithinOutput(target) {
+		return "", fmt.Errorf("%s: %w: %s (from: %s)", x.FilePath, ErrInvalidPath, target, linkName)
+	}
+
+	return target, nil
+}
+
+// openExtractedRegular opens a previously extracted regular file without
+// following a replacement symlink.
+func (x *XFile) openExtractedRegular(target string) (*os.File, error) {
+	before, err := os.Lstat(target)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%s: %w: %s", x.FilePath, ErrLinkTarget, target)
+		}
+
+		return nil, fmt.Errorf("%s: looking up rar file copy target: %w", x.FilePath, err)
+	}
+
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w: %s is not a regular file", x.FilePath, ErrLinkTarget, target)
+	}
+
+	src, err := os.Open(target)
+	if err != nil {
+		return nil, fmt.Errorf("%s: opening rar file copy target: %w", x.FilePath, err)
+	}
+
+	after, err := src.Stat()
+	if err != nil {
+		_ = src.Close()
+
+		return nil, fmt.Errorf("%s: stat rar file copy target: %w", x.FilePath, err)
+	}
+
+	if !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		_ = src.Close()
+
+		return nil, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, target)
+	}
+
+	return src, nil
 }

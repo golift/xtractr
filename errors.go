@@ -47,6 +47,9 @@ var (
 	ErrMissingVolume = errors.New("archive volume missing")
 	// ErrArchiveSymlink is returned when the archive path is a symbolic link.
 	ErrArchiveSymlink = errors.New("refusing to extract a symbolic link as an archive")
+	// ErrLinkTarget is returned when a RAR5 hard link or identical-file copy
+	// names a member that was not extracted.
+	ErrLinkTarget = errors.New("archived link target was not extracted")
 	// ErrAsideTaken is returned when the name an entry is set aside under, while
 	// an archived link replaces it or a squashed root's children move up, is
 	// already in use: <name>.<brand>_aside exists, is a child of the squashed

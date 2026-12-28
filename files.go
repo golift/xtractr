@@ -223,7 +223,7 @@ type XFile struct {
 	refused []RefusedFile
 	// Skips are recorded during the serial pass, before dispatching workers.
 	skipped []SkippedFile
-	// Tar links can target an earlier link that was itself skipped.
+	// Archive links can target an earlier link that was itself skipped.
 	skippedLinks map[string]bool
 	// The queue can leave the original sheet in place when moving tracks back.
 	keepCueInPlace bool
