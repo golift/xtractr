@@ -24,6 +24,7 @@ type rar5Member struct {
 	data     []byte
 	linkType byte
 	target   string
+	mode     uint64
 }
 
 func writeRAR5(t *testing.T, members ...rar5Member) string {
@@ -84,9 +85,14 @@ func rar5MainAndEnd(t *testing.T, data []byte) ([]byte, []byte) {
 }
 
 func rar5FileBlock(member rar5Member) []byte {
+	mode := member.mode
+	if mode == 0 {
+		mode = 0o644
+	}
+
 	header := appendRAR5Vint(nil, 0) // file flags
 	header = appendRAR5Vint(header, uint64(len(member.data)))
-	header = appendRAR5Vint(header, 0o644)
+	header = appendRAR5Vint(header, mode)
 	header = appendRAR5Vint(header, 0) // stored
 	header = appendRAR5Vint(header, rar5HostUnix)
 	header = appendRAR5Vint(header, uint64(len(member.name)))

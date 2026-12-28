@@ -355,12 +355,10 @@ func (x *XFile) unrarFile(
 	case rardecode.LinkTypeFileCopy:
 		return x.unrarFileCopy(file, extracted, archivePath)
 	case rardecode.LinkTypeUnixSymlink, rardecode.LinkTypeWindowsSymlink, rardecode.LinkTypeWindowsJunction:
-		if file.Linkname == "" {
-			x.Printf("Warning: skipping symlink with empty target: %s", file.Path)
+		return 0, x.writeRARSymlink(file, extracted, archivePath)
+	}
 
-			return 0, errSkipEntry
-		}
-
+	if file.FileMode&os.ModeSymlink != 0 {
 		return 0, x.writeRARSymlink(file, extracted, archivePath)
 	}
 
@@ -376,13 +374,28 @@ func (x *XFile) writeRARRegular(file *file, extracted map[string]rarMemberRef, a
 		return size, err
 	}
 
+	if out.info == nil || !out.info.Mode().IsRegular() {
+		return size, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, file.Path)
+	}
+
 	x.rememberRAROutput(extracted, archivePath, out)
 
 	return size, nil
 }
 
 func (x *XFile) writeRARSymlink(file *file, extracted map[string]rarMemberRef, archivePath string) error {
-	err := x.mkDir(filepath.Dir(file.Path), file.Mtime)
+	linkName, err := x.rarSymlinkTarget(file)
+	if err != nil {
+		return err
+	}
+
+	if linkName == "" {
+		x.Printf("Warning: skipping symlink with empty target: %s", file.Path)
+
+		return errSkipEntry
+	}
+
+	err = x.mkDir(filepath.Dir(file.Path), file.Mtime)
 	if err != nil {
 		return fmt.Errorf("making rar symlink parent dir: %w", err)
 	}
@@ -390,7 +403,7 @@ func (x *XFile) writeRARSymlink(file *file, extracted map[string]rarMemberRef, a
 	linkWrite.Lock()
 	defer linkWrite.Unlock()
 
-	err = x.createSymlinkLocked(file.Path, file.Linkname)
+	err = x.createSymlinkLocked(file.Path, linkName)
 	if err != nil {
 		return err
 	}
@@ -398,6 +411,29 @@ func (x *XFile) writeRARSymlink(file *file, extracted map[string]rarMemberRef, a
 	x.rememberRARLinkLocked(extracted, archivePath, file.Path)
 
 	return nil
+}
+
+// rarSymlinkTarget returns the symlink text. RAR5 stores it in the redirection
+// record; older archives store it as the member payload.
+func (x *XFile) rarSymlinkTarget(file *file) (string, error) {
+	if file.Linkname != "" {
+		return file.Linkname, nil
+	}
+
+	if file.Data == nil {
+		return "", nil
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(file.Data, maxSymlinkTarget+1))
+	if err != nil {
+		return "", fmt.Errorf("reading archived symlink '%s' target: %w", file.Path, err)
+	}
+
+	if len(raw) > maxSymlinkTarget {
+		return "", fmt.Errorf("%s: %w: %s", x.FilePath, ErrSymlinkTooLong, file.Path)
+	}
+
+	return strings.TrimRight(string(raw), "\x00"), nil
 }
 
 func (x *XFile) unrarHardLink(file *file, extracted map[string]rarMemberRef, archivePath string) error {

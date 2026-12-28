@@ -441,6 +441,44 @@ func TestExtractRARHardLinkToSymlinkKeepsLink(t *testing.T) {
 	require.Equal(t, "preexisting payload", readExtracted(t, hard))
 }
 
+func TestExtractRARUnixModeSymlinkIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+
+	err := os.Symlink("target.txt", filepath.Join(out, "probe"))
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	require.NoError(t, os.Remove(filepath.Join(out, "probe")))
+
+	src := writeRAR5(t,
+		rar5Member{name: "target.txt", data: []byte("payload")},
+		rar5Member{name: "link.txt", data: []byte("target.txt"), mode: 0o120755},
+		rar5Member{name: "hard.txt", linkType: 4, target: "link.txt"},
+	)
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Len(t, files, 3)
+
+	link := filepath.Join(out, "link.txt")
+	hard := filepath.Join(out, "hard.txt")
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	require.NotZero(t, info.Mode()&os.ModeSymlink)
+
+	got, err := os.Readlink(link)
+	require.NoError(t, err)
+	require.Equal(t, "target.txt", got)
+	require.Equal(t, "payload", readExtracted(t, hard))
+}
+
 func TestExtractRARHardLinkToSymlinkHonorsMaxFiles(t *testing.T) {
 	t.Parallel()
 
