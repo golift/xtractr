@@ -130,6 +130,7 @@ func ExtractTarLzip(xFile *XFile) (size uint64, filesList []string, err error) {
 var errSkipEntry = errors.New("skip archive entry")
 
 func (x *XFile) untar(reader io.Reader) ([]string, error) {
+	x.skippedLinks = nil
 	tarReader := tar.NewReader(reader)
 	files := []string{}
 
@@ -150,6 +151,10 @@ func (x *XFile) untar(reader io.Reader) ([]string, error) {
 
 		if err != nil {
 			return files, err
+		}
+
+		if len(x.skippedLinks) > 0 {
+			delete(x.skippedLinks, x.clean(header.Name)) // A later entry can replace the skipped link.
 		}
 
 		files = append(files, header.Name)
@@ -179,6 +184,10 @@ func (x *XFile) untarFile(header *tar.Header, tarReader *tar.Reader) (uint64, er
 	if !x.pathWithinOutput(file.Path) {
 		// The file being written is trying to write outside of our base path. Malicious archive?
 		return 0, fmt.Errorf("%s: %w: %s (from: %s)", x.FilePath, ErrInvalidPath, file.Path, header.Name)
+	}
+
+	if x.skipMember(file.Path, header.Typeflag == tar.TypeDir) {
+		return 0, errSkipEntry
 	}
 
 	switch header.Typeflag {

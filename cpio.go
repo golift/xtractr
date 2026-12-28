@@ -60,6 +60,10 @@ func (x *XFile) uncpio(reader io.Reader) ([]string, error) {
 		}
 
 		fSize, err := x.uncpioFile(zipFile, zipReader)
+		if errors.Is(err, errSkipEntry) {
+			continue
+		}
+
 		if err != nil {
 			return files, fmt.Errorf("%s: %w", x.FilePath, err)
 		}
@@ -90,6 +94,10 @@ func (x *XFile) uncpioFile(cpioFile *cpio.Header, cpioReader *cpio.Reader) (uint
 		}
 
 		return 0, nil
+	}
+
+	if x.skipExtension(file.Path) {
+		return 0, errSkipEntry
 	}
 
 	// This turns hard links into symlinks.

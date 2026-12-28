@@ -63,6 +63,10 @@ func (x *XFile) unAr(reader io.Reader) ([]string, error) {
 
 		// ar format does not store directory paths. Flat list of files.
 
+		if x.skipExtension(file.Path) {
+			continue
+		}
+
 		fSize, err := x.write(file)
 		if err != nil {
 			return files, err

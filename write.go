@@ -2023,6 +2023,10 @@ func (x *XFile) createHardLinkLocked(path, linkName string) error {
 		return fmt.Errorf("%s: %w: %s (from: %s)", x.FilePath, ErrInvalidPath, target, linkName)
 	}
 
+	if x.skipHardLink(path, target) {
+		return errSkipEntry
+	}
+
 	x.Debugf("Writing archived hard link: %s => %s", path, target)
 
 	// The target is looked up before path is cleared for the link. One that

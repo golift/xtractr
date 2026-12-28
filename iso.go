@@ -186,6 +186,10 @@ func (x *XFile) unisofile(isoFile *iso9660.File, wfile string) (uint64, []string
 			x.FilePath, ErrInvalidPath, file.Path, x.OutputDir, isoFile.Name())
 	}
 
+	if x.skipExtension(file.Path) {
+		return 0, nil, nil
+	}
+
 	x.Debugf("Writing archived file: %s (bytes: %d)", file.Path, isoFile.Size())
 
 	size, err := x.write(file)

@@ -137,6 +137,10 @@ func (x *XFile) unUDFFile(entry *udf.File, parent string) (uint64, []string, err
 			x.FilePath, ErrInvalidPath, output.Path, x.OutputDir, entry.Name())
 	}
 
+	if x.skipExtension(output.Path) {
+		return 0, nil, nil
+	}
+
 	x.Debugf("Writing UDF file: %s (bytes: %d)", output.Path, entry.Size())
 
 	size, err := x.write(output)

@@ -623,3 +623,20 @@ func flacHasTag(t *testing.T, path, key, value string) {
 
 	t.Fatalf("flac %s missing %s %q", path, key, value)
 }
+
+func TestSkipExtensionConvertedTrack(t *testing.T) {
+	t.Parallel()
+
+	pcm, stream := stereoSeconds(1)
+	src := filepath.Join(t.TempDir(), "track.ape")
+	writeTestAPE(t, src, pcm, stream)
+
+	out := t.TempDir()
+	size, files, err := ConvertAPE(&XFile{
+		FilePath: src, OutputDir: out, SkipExtensions: []string{"wav"}, APEOpts: APEOpts{Output: AudioFormatWAV},
+	})
+	require.NoError(t, err)
+	require.Zero(t, size)
+	require.Empty(t, files)
+	require.NoFileExists(t, filepath.Join(out, "track.wav"))
+}

@@ -80,6 +80,10 @@ func splitFLAC(xFile *XFile, audioPath string, cue *CueSheet, timestamps []cueTi
 	}
 
 	if len(picturePaths) > 0 {
+		// Like a copied CUE sheet, embedded pictures are metadata. They are
+		// still delivered even if the filter skipped every audio track.
+		xFile.SkipOnRecursion = append(xFile.SkipOnRecursion, picturePaths...)
+
 		return totalSize + pictureBytes, append(files, picturePaths...), nil
 	}
 
@@ -226,6 +230,10 @@ func (s *trackSplitter) openReachedTracks(frameEnd uint64) error {
 		}
 
 		encoder, err := s.openEncoder(idx)
+		if errors.Is(err, errSkipEntry) {
+			continue
+		}
+
 		if err != nil {
 			return err
 		}
@@ -241,6 +249,11 @@ func (s *trackSplitter) openReachedTracks(frameEnd uint64) error {
 func (s *trackSplitter) openEncoder(idx int) (*trackEncoder, error) {
 	track := &s.cue.Tracks[idx]
 	outputPath := filepath.Join(s.xFile.OutputDir, formatTrackFilename(track, ".flac"))
+
+	if s.xFile.skipExtension(outputPath) {
+		return nil, errSkipEntry
+	}
+
 	blocks := buildTrackMetadataBlocks(s.cue, track, s.flacMeta)
 
 	trackInfo := &meta.StreamInfo{
@@ -749,6 +762,10 @@ func writePicturesToFiles(
 
 		name += "." + ext
 		path := filepath.Join(outputDir, name)
+
+		if xFile.skipExtension(path) {
+			continue
+		}
 
 		err := xFile.writeExtractFile(path, pic.Data, fileMode)
 		if err != nil {
