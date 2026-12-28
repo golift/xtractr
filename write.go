@@ -706,40 +706,48 @@ func (x *XFile) writeParallel(file *file) (uint64, error) {
 // MaxFiles slot back, as an undone directory or link does; the bytes it had
 // stay counted.
 func (x *XFile) writeFile(file *file, parallel bool) (uint64, error) {
+	size, _, err := x.writeMember(file, parallel)
+
+	return size, err
+}
+
+// writeMember writes one archive member and returns the regular file identity
+// captured at the checked open. Symlinks return a zero outputFile.
+func (x *XFile) writeMember(file *file, parallel bool) (uint64, outputFile, error) {
 	// ZIP/RAR/7z (and similar) store symlink targets as the member payload with
 	// ModeSymlink set. Writing them as regular files leaves a text stub instead
 	// of a real link — the same class of bug as tar (#153), different symptom.
 	if file.FileMode&os.ModeSymlink != 0 {
 		err := x.mkDir(filepath.Dir(file.Path), time.Time{})
 		if err != nil {
-			return 0, fmt.Errorf("writing archived file '%s' parent folder: %w", filepath.Base(file.Path), err)
+			return 0, outputFile{}, fmt.Errorf("writing archived file '%s' parent folder: %w", filepath.Base(file.Path), err)
 		}
 
 		err = x.writeSymlink(file)
 		if errors.Is(err, errSkipEntry) {
-			return 0, nil
+			return 0, outputFile{}, nil
 		}
 
-		return 0, err
+		return 0, outputFile{}, err
 	}
 
 	fout, out, err := x.openOutputFile(file)
 	if err != nil {
-		return 0, err
+		return 0, outputFile{}, err
 	}
 
 	file.Path = out.path
 
 	size, err := x.copyOutFile(fout, out, file, parallel)
 	if err != nil {
-		return size, err
+		return size, outputFile{}, err
 	}
 
 	x.noteArchiveOutput(file.Path, size)
 	x.noteWritten(file.Path)
 	out.chtimes(file.Atime, file.Mtime)
 
-	return size, nil
+	return size, out, nil
 }
 
 // copyOutFile copies one member. The sparse writer sits under the byte counter,

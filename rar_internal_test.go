@@ -1,6 +1,7 @@
 package xtractr
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,7 +94,7 @@ func TestPlaceRARFileCopyRejectsReplacedTemp(t *testing.T) {
 	require.NoError(t, os.WriteFile(tmp, []byte("someone else's"), 0o600))
 
 	xFile := &XFile{FilePath: "archive.rar", OutputDir: out}
-	err = xFile.placeRARFileCopy(outputFile{path: tmp, info: info}, dest)
+	err = xFile.placeRARFileCopy(outputFile{path: tmp, info: info}, dest, map[string]rarMemberRef{}, "c.mkv")
 	require.ErrorIs(t, err, ErrInvalidPath)
 	require.NoFileExists(t, dest)
 
@@ -138,6 +139,35 @@ func TestResolveExtractedFallbackKeepsRecordedIdentity(t *testing.T) {
 	_, err = xFile.resolveExtractedFallback(link, map[string]rarMemberRef{
 		recorded: {path: recorded, info: info},
 	})
+	require.ErrorIs(t, err, ErrLinkTarget)
+}
+
+func TestRememberRAROutputKeepsOpenIdentity(t *testing.T) {
+	t.Parallel()
+
+	outDir := t.TempDir()
+	path := filepath.Join(outDir, "a.mkv")
+	xFile := &XFile{
+		FilePath:  "archive.rar",
+		OutputDir: outDir,
+		FileMode:  DefaultFileMode,
+		DirMode:   DefaultDirMode,
+	}
+
+	_, out, err := xFile.writeMember(&file{
+		Path:     path,
+		Data:     bytes.NewReader([]byte("extracted")),
+		FileMode: DefaultFileMode,
+	}, false)
+	require.NoError(t, err)
+
+	extracted := map[string]rarMemberRef{}
+	xFile.rememberRAROutput(extracted, path, out)
+
+	require.NoError(t, os.Rename(path, filepath.Join(outDir, "aside.mkv")))
+	require.NoError(t, os.WriteFile(path, []byte("preexisting"), 0o600))
+
+	err = xFile.checkRARMemberIdentity(extracted[path], "a.mkv")
 	require.ErrorIs(t, err, ErrLinkTarget)
 }
 
@@ -187,7 +217,9 @@ func TestLinkExtractedHardLinkRejectsReplacedTarget(t *testing.T) {
 		FileMode:  DefaultFileMode,
 		DirMode:   DefaultDirMode,
 	}
-	err = xFile.linkExtractedHardLink(&file{Path: dest, Linkname: "a.mkv"}, rarMemberRef{path: target, info: info})
+	err = xFile.linkExtractedHardLink(
+		&file{Path: dest, Linkname: "a.mkv"}, rarMemberRef{path: target, info: info}, map[string]rarMemberRef{}, "b.mkv",
+	)
 	require.ErrorIs(t, err, ErrLinkTarget)
 	require.NoFileExists(t, dest)
 	require.Equal(t, "preexisting", readInternal(t, target))

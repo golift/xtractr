@@ -281,7 +281,6 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 				delete(x.skippedLinks, path)
 			}
 
-			x.rememberRARMember(extracted, archivePath, path)
 			files = append(files, path)
 		}
 	}
@@ -292,8 +291,9 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 func (x *XFile) unrarMember(
 	rarReader *rardecode.ReadCloser, header *rardecode.FileHeader, extracted map[string]rarMemberRef,
 ) (string, bool, error) {
+	archivePath := x.clean(header.Name)
 	file := &file{
-		Path:     x.clean(header.Name),
+		Path:     archivePath,
 		Data:     rarReader,
 		FileMode: header.Mode(),
 		Mtime:    header.ModificationTime,
@@ -329,7 +329,7 @@ func (x *XFile) unrarMember(
 		return "", false, nil
 	}
 
-	fSize, err := x.unrarFile(header, file, extracted)
+	fSize, err := x.unrarFile(header, file, extracted, archivePath)
 	if errors.Is(err, errSkipEntry) {
 		return "", false, nil
 	}
@@ -346,27 +346,61 @@ func (x *XFile) unrarMember(
 
 // unrarFile writes one RAR member. Hard links and identical-file copies have
 // no payload; writing them as regular files leaves empty stubs.
-func (x *XFile) unrarFile(header *rardecode.FileHeader, file *file, extracted map[string]rarMemberRef) (uint64, error) {
+func (x *XFile) unrarFile(
+	header *rardecode.FileHeader, file *file, extracted map[string]rarMemberRef, archivePath string,
+) (uint64, error) {
 	switch header.LinkType {
 	case rardecode.LinkTypeHardLink:
-		return 0, x.unrarHardLink(file, extracted)
+		return 0, x.unrarHardLink(file, extracted, archivePath)
 	case rardecode.LinkTypeFileCopy:
-		return x.unrarFileCopy(file, extracted)
+		return x.unrarFileCopy(file, extracted, archivePath)
 	case rardecode.LinkTypeUnixSymlink, rardecode.LinkTypeWindowsSymlink, rardecode.LinkTypeWindowsJunction:
 		if file.Linkname == "" {
 			x.Printf("Warning: skipping symlink with empty target: %s", file.Path)
 
 			return 0, errSkipEntry
 		}
+
+		return 0, x.writeRARSymlink(file, extracted, archivePath)
 	}
 
 	x.Debugf("Writing archived file: %s (packed: %d, unpacked: %d)",
 		file.Path, header.PackedSize, header.UnPackedSize)
 
-	return x.write(file)
+	return x.writeRARRegular(file, extracted, archivePath)
 }
 
-func (x *XFile) unrarHardLink(file *file, extracted map[string]rarMemberRef) error {
+func (x *XFile) writeRARRegular(file *file, extracted map[string]rarMemberRef, archivePath string) (uint64, error) {
+	size, out, err := x.writeMember(file, false)
+	if err != nil {
+		return size, err
+	}
+
+	x.rememberRAROutput(extracted, archivePath, out)
+
+	return size, nil
+}
+
+func (x *XFile) writeRARSymlink(file *file, extracted map[string]rarMemberRef, archivePath string) error {
+	err := x.mkDir(filepath.Dir(file.Path), file.Mtime)
+	if err != nil {
+		return fmt.Errorf("making rar symlink parent dir: %w", err)
+	}
+
+	linkWrite.Lock()
+	defer linkWrite.Unlock()
+
+	err = x.createSymlinkLocked(file.Path, file.Linkname)
+	if err != nil {
+		return err
+	}
+
+	x.rememberRARLinkLocked(extracted, archivePath, file.Path)
+
+	return nil
+}
+
+func (x *XFile) unrarHardLink(file *file, extracted map[string]rarMemberRef, archivePath string) error {
 	archiveDest := file.Path
 
 	dest, err := x.rarDestPath(file.Path)
@@ -395,10 +429,12 @@ func (x *XFile) unrarHardLink(file *file, extracted map[string]rarMemberRef) err
 		return err
 	}
 
-	return x.linkExtractedHardLink(file, ref)
+	return x.linkExtractedHardLink(file, ref, extracted, archivePath)
 }
 
-func (x *XFile) linkExtractedHardLink(file *file, ref rarMemberRef) error {
+func (x *XFile) linkExtractedHardLink(
+	file *file, ref rarMemberRef, extracted map[string]rarMemberRef, archivePath string,
+) error {
 	linkWrite.Lock()
 	defer linkWrite.Unlock()
 
@@ -414,6 +450,7 @@ func (x *XFile) linkExtractedHardLink(file *file, ref rarMemberRef) error {
 
 	if same {
 		x.Debugf("Skipping rar hard link onto its own target: %s", file.Path)
+		x.rememberRARLinkLocked(extracted, archivePath, file.Path)
 
 		return nil
 	}
@@ -437,7 +474,14 @@ func (x *XFile) linkExtractedHardLink(file *file, ref rarMemberRef) error {
 		return err
 	}
 
-	return x.keepRARHardLinkOnSymlinkLocked(file.Path, ref.path, pinFileInfo(targetInfo))
+	err = x.keepRARHardLinkOnSymlinkLocked(file.Path, ref.path, pinFileInfo(targetInfo))
+	if err != nil {
+		return err
+	}
+
+	x.rememberRARLinkLocked(extracted, archivePath, file.Path)
+
+	return nil
 }
 
 // rarHardLinkRel returns target relative to OutputDir. Parent directories are
@@ -532,7 +576,7 @@ func rarSameExtractedFile(dest, target string) (bool, error) {
 	return os.SameFile(pinFileInfo(destInfo), pinFileInfo(targetInfo)), nil
 }
 
-func (x *XFile) unrarFileCopy(file *file, extracted map[string]rarMemberRef) (uint64, error) {
+func (x *XFile) unrarFileCopy(file *file, extracted map[string]rarMemberRef, archivePath string) (uint64, error) {
 	archiveDest := file.Path
 
 	dest, err := x.rarDestPath(file.Path)
@@ -578,7 +622,7 @@ func (x *XFile) unrarFileCopy(file *file, extracted map[string]rarMemberRef) (ui
 		return size, fmt.Errorf("%s: closing rar file copy source: %w", x.FilePath, closeErr)
 	}
 
-	err = x.placeRARFileCopy(tmp, dest)
+	err = x.placeRARFileCopy(tmp, dest, extracted, archivePath)
 	if err != nil {
 		tmp.remove()
 
@@ -602,10 +646,17 @@ type rarMemberRef struct {
 	info os.FileInfo
 }
 
-func (x *XFile) rememberRARMember(extracted map[string]rarMemberRef, archivePath, written string) {
+// rememberRAROutput records a regular file from the identity captured at the
+// checked open. A later pathname lookup could observe a replacement.
+func (x *XFile) rememberRAROutput(extracted map[string]rarMemberRef, archivePath string, out outputFile) {
 	linkWrite.RLock()
 	defer linkWrite.RUnlock()
 
+	extracted[archivePath] = x.rarMemberFromOutput(out)
+}
+
+// rememberRARLinkLocked records a link while the caller holds exclusive linkWrite.
+func (x *XFile) rememberRARLinkLocked(extracted map[string]rarMemberRef, archivePath, written string) {
 	info, err := os.Lstat(written)
 	if err != nil {
 		extracted[archivePath] = rarMemberRef{path: written}
@@ -613,22 +664,21 @@ func (x *XFile) rememberRARMember(extracted map[string]rarMemberRef, archivePath
 		return
 	}
 
-	info = pinFileInfo(info)
-	path := written
+	extracted[archivePath] = x.rarMemberFromOutput(outputFile{path: written, info: pinFileInfo(info)})
+}
 
-	if info.Mode()&os.ModeSymlink == 0 {
-		resolved, resErr := filepath.EvalSymlinks(written)
-		if resErr == nil && x.resolvedWithinOutput(resolved) {
+func (x *XFile) rarMemberFromOutput(out outputFile) rarMemberRef {
+	path := out.path
+	info := out.info
+
+	if info != nil && info.Mode()&os.ModeSymlink == 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil && x.resolvedWithinOutput(resolved) {
 			path = filepath.Clean(resolved)
-
-			resolvedInfo, statErr := os.Lstat(path)
-			if statErr == nil {
-				info = pinFileInfo(resolvedInfo)
-			}
 		}
 	}
 
-	extracted[archivePath] = rarMemberRef{path: path, info: info}
+	return rarMemberRef{path: path, info: info}
 }
 
 // requireRARExtracted returns the member written for target in this archive pass.
@@ -713,42 +763,18 @@ func (x *XFile) writeFileCopyTemp(file *file, src *os.File) (outputFile, string,
 	file.Path = tmpPath
 	file.Data = src
 
-	size, err := x.write(file)
-	written := file.Path
+	size, out, err := x.writeMember(file, false)
 	file.Path = dest
 
 	if err != nil {
 		return outputFile{}, dest, size, err
 	}
 
-	tmp, err := x.recordedRARCopyTemp(written)
-	if err != nil {
-		return outputFile{}, dest, size, err
+	if out.info == nil || !out.info.Mode().IsRegular() {
+		return outputFile{}, dest, size, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, out.path)
 	}
 
-	return tmp, dest, size, nil
-}
-
-// recordedRARCopyTemp captures the temp copy's identity so later cleanup and
-// placement can refuse a pathname that no longer names the file just written.
-func (x *XFile) recordedRARCopyTemp(path string) (outputFile, error) {
-	linkWrite.RLock()
-	defer linkWrite.RUnlock()
-
-	if !x.resolvedWithinOutput(path) {
-		return outputFile{}, fmt.Errorf("%s: %w: %s resolves outside the output folder", x.FilePath, ErrInvalidPath, path)
-	}
-
-	info, err := os.Lstat(path)
-	if err != nil {
-		return outputFile{}, fmt.Errorf("%s: looking up rar file copy: %w", x.FilePath, err)
-	}
-
-	if !info.Mode().IsRegular() {
-		return outputFile{}, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, path)
-	}
-
-	return outputFile{path: path, info: pinFileInfo(info)}, nil
+	return out, dest, size, nil
 }
 
 func (x *XFile) reserveRARCopyTemp(parent string) (string, error) {
@@ -778,7 +804,9 @@ func (x *XFile) reserveRARCopyTemp(parent string) (string, error) {
 // placeRARFileCopy renames the finished temp copy onto dest while no other
 // archive link write can redirect the parent. The source handle is already
 // closed so Windows can replace an existing destination.
-func (x *XFile) placeRARFileCopy(tmp outputFile, dest string) error {
+func (x *XFile) placeRARFileCopy(
+	tmp outputFile, dest string, extracted map[string]rarMemberRef, archivePath string,
+) error {
 	linkWrite.Lock()
 	defer linkWrite.Unlock()
 
@@ -799,7 +827,19 @@ func (x *XFile) placeRARFileCopy(tmp outputFile, dest string) error {
 		return fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, tmp.path)
 	}
 
-	return x.renameRARFileCopy(tmp.path, dest)
+	err = x.renameRARFileCopy(tmp.path, dest)
+	if err != nil {
+		return err
+	}
+
+	x.rememberRAROutputLocked(extracted, archivePath, outputFile{path: dest, info: tmp.info})
+
+	return nil
+}
+
+// rememberRAROutputLocked records a placed copy while the caller holds exclusive linkWrite.
+func (x *XFile) rememberRAROutputLocked(extracted map[string]rarMemberRef, archivePath string, out outputFile) {
+	extracted[archivePath] = x.rarMemberFromOutput(out)
 }
 
 func (x *XFile) renameRARFileCopy(tmpPath, dest string) error {
