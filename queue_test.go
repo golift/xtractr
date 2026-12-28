@@ -574,7 +574,7 @@ func testSetupTestDir(t *testing.T) string {
 	require.NoError(t, err, "reading test data file failed")
 
 	for _, sub := range []string{"subDir1", "subDir2", "subDir3"} {
-		err = os.MkdirAll(filepath.Join(name, "subDirectory", sub), xtractr.DefaultDirMode)
+		err = os.MkdirAll(filepath.Join(name, "subDirectory", sub), 0o750)
 		require.NoError(t, err, "creating temp directory failed")
 
 		fileName := filepath.Join(name, "subDirectory", sub, sub+"_archive.rar")

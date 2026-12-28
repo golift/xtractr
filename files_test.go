@@ -39,8 +39,8 @@ func createTestPaths(t *testing.T) string {
 	}
 
 	const (
-		dirMode  = 0o755
-		fileMode = 0o644
+		dirMode  = 0o750
+		fileMode = 0o600
 	)
 
 	base := t.TempDir()
