@@ -109,6 +109,75 @@ func TestExtractRARLinkMissingTarget(t *testing.T) {
 	}
 }
 
+func TestExtractRARLinkIgnoresPreexistingTarget(t *testing.T) {
+	t.Parallel()
+
+	for _, archive := range []string{"hardlink.rar", "filecopy.rar"} {
+		t.Run(archive, func(t *testing.T) {
+			t.Parallel()
+
+			out := t.TempDir()
+			preexisting := filepath.Join(out, "z.mkv")
+			require.NoError(t, os.WriteFile(preexisting, []byte("already here"), 0o600))
+
+			src := rewriteRAR5LinkTarget(t, archive, "a.mkv", "z.mkv")
+			_, _, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+				FilePath:  src,
+				OutputDir: out,
+				FileMode:  xtractr.DefaultFileMode,
+				DirMode:   xtractr.DefaultDirMode,
+			})
+			require.ErrorIs(t, err, xtractr.ErrLinkTarget)
+			require.Equal(t, "already here", readExtracted(t, preexisting))
+			require.NoFileExists(t, filepath.Join(out, "b.mkv"))
+			require.NoFileExists(t, filepath.Join(out, "c.mkv"))
+		})
+	}
+}
+
+func TestExtractRARFileCopyKeepsAliasedSource(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	first := filepath.Join(out, "a.mkv")
+	second := filepath.Join(out, "c.mkv")
+
+	require.NoError(t, os.WriteFile(first, []byte("old alias data"), 0o600))
+	require.NoError(t, os.Link(first, second))
+
+	_, _, _, err := xtractr.ExtractRAR(&xtractr.XFile{ //nolint:dogsled // the extracted files are checked on disk.
+		FilePath:  filepath.Join("test_data", "filecopy.rar"),
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Equal(t, rarLinkPayload, readExtracted(t, first))
+	require.Equal(t, rarLinkPayload, readExtracted(t, second))
+
+	firstInfo, err := os.Lstat(first)
+	require.NoError(t, err)
+	secondInfo, err := os.Lstat(second)
+	require.NoError(t, err)
+	require.False(t, os.SameFile(firstInfo, secondInfo), "identical-file copy must replace an aliased destination")
+}
+
+func TestExtractRARFileCopySelf(t *testing.T) {
+	t.Parallel()
+
+	src := rewriteRAR5LinkTarget(t, "filecopy.rar", "c.mkv", "a.mkv")
+	out := t.TempDir()
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "a.mkv")))
+}
+
 func TestExtractRARLinkEscapesOutput(t *testing.T) {
 	t.Parallel()
 
@@ -126,6 +195,24 @@ func TestExtractRARLinkEscapesOutput(t *testing.T) {
 			require.ErrorIs(t, err, xtractr.ErrInvalidPath)
 		})
 	}
+}
+
+func TestSkipExtensionRARReplacedLink(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:       filepath.Join("test_data", "hardlink-replace.rar"),
+		OutputDir:      out,
+		FileMode:       xtractr.DefaultFileMode,
+		DirMode:        xtractr.DefaultDirMode,
+		SkipExtensions: []string{"exe"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(out, "b.mkv"), filepath.Join(out, "c.mkv")}, files)
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "b.mkv")))
+	require.Equal(t, rarLinkPayload, readExtracted(t, filepath.Join(out, "c.mkv")))
+	require.NoFileExists(t, filepath.Join(out, "a.exe"))
 }
 
 func TestSkipExtensionRARLinkTarget(t *testing.T) {
