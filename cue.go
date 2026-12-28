@@ -129,7 +129,8 @@ func ExtractCUE(xFile *XFile) (size uint64, files, archives []string, err error)
 // copyCueSheetToOutput writes the source CUE into the extract folder. Limit
 // errors abort the extract; other copy failures are logged and ignored.
 func copyCueSheetToOutput(xFile *XFile, cueDest string, files []string) ([]string, error) {
-	if xFile.skipExtension(cueDest) || xFile.keepCueInPlace || (len(files) == 0 && len(xFile.skipped) > 0) {
+	noTracks := len(xFile.skipped) > 0 && len(withoutPaths(files, xFile.SkipOnRecursion)) == 0
+	if xFile.skipExtension(cueDest) || xFile.keepCueInPlace || noTracks {
 		return files, nil
 	}
 

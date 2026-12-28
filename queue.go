@@ -462,7 +462,7 @@ func (x *Xtractr) decompressArchives(resp *Response) ([]archiveOutput, error) {
 		allArchives := []string{}
 
 		for _, archive := range archives {
-			before := len(resp.Skipped)
+			before, copied := len(resp.Skipped), len(resp.SkipOnRecursion)
 			bytes, files, archives, err := x.processArchive(archive, resp)
 			// Make sure these get added even with an error.
 			if resp.Size += bytes; files != nil {
@@ -480,7 +480,7 @@ func (x *Xtractr) decompressArchives(resp *Response) ([]archiveOutput, error) {
 				return nil, err
 			}
 
-			if len(resp.Skipped) > before && !hasExtractedFile(files, resp.SkipOnRecursion) {
+			if len(resp.Skipped) > before && !hasExtractedFile(files, resp.SkipOnRecursion[copied:]) {
 				resp.Retained = append(resp.Retained, archives...)
 			}
 
@@ -495,7 +495,7 @@ func (x *Xtractr) decompressArchives(resp *Response) ([]archiveOutput, error) {
 	return outputs, nil
 }
 
-// Directories, symlinks and copies of the input CUE sheet are not payload.
+// Ignore directories, symlinks and copied metadata such as CUE sheets and album art.
 // A regular file counts even if it is empty.
 func hasExtractedFile(files, copied []string) bool {
 	for _, file := range withoutPaths(files, copied) {

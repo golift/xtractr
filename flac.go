@@ -80,6 +80,10 @@ func splitFLAC(xFile *XFile, audioPath string, cue *CueSheet, timestamps []cueTi
 	}
 
 	if len(picturePaths) > 0 {
+		// Like a copied CUE sheet, embedded pictures are metadata. They are
+		// still delivered even if the filter skipped every audio track.
+		xFile.SkipOnRecursion = append(xFile.SkipOnRecursion, picturePaths...)
+
 		return totalSize + pictureBytes, append(files, picturePaths...), nil
 	}
 

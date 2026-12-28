@@ -175,19 +175,20 @@ func TestSkipExtensionInISO(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, writer.Cleanup()) }()
 
-	require.NoError(t, writer.AddFile(strings.NewReader("placeholder"), "TOOLS/SETUP.EXE"))
-	require.NoError(t, writer.AddFile(strings.NewReader("keep"), "TOOLS/MOVIE.SRT"))
+	require.NoError(t, writer.AddFile(strings.NewReader("placeholder"), "tools/setup.exe"))
+	require.NoError(t, writer.AddFile(strings.NewReader("keep"), "tools/movie.srt"))
 	file, err := os.Create(filepath.Join(t.TempDir(), "test.iso"))
 	require.NoError(t, err)
 	require.NoError(t, writer.WriteTo(file, "test"))
 	require.NoError(t, file.Close())
 	out := t.TempDir()
-	_, _, err = xtractr.ExtractISO(&xtractr.XFile{
-		FilePath: file.Name(), OutputDir: out, SkipExtensions: []string{"exe"},
+	_, files, err := xtractr.ExtractISO(&xtractr.XFile{
+		FilePath: file.Name(), OutputDir: out, SkipExtensions: []string{"EXE"},
 	})
 	require.NoError(t, err)
-	require.NoFileExists(t, filepath.Join(out, "TOOLS", "SETUP.EXE"))
-	require.FileExists(t, filepath.Join(out, "TOOLS", "MOVIE.SRT"))
+	require.NoFileExists(t, filepath.Join(out, "tools", "setup.exe"))
+	require.Equal(t, []string{filepath.Join(out, "tools", "movie.srt")}, files)
+	require.Equal(t, "keep", readFile(t, files[0]))
 }
 
 func TestSkipExtensionOnLinks(t *testing.T) {
@@ -426,6 +427,32 @@ func TestSkipExtensionCueDelete(t *testing.T) {
 	require.Len(t, resp.NewFiles, 1)
 	require.FileExists(t, resp.NewFiles[0])
 	require.FileExists(t, cue)
+}
+
+func TestSkipExtensionCueDeleteWithCover(t *testing.T) {
+	t.Parallel()
+
+	// Unpackerr defers deletion and relies on the same Retained list.
+	for _, deleteOrig := range []bool{true, false} {
+		dir := t.TempDir()
+		cue, audio := filepath.Join(dir, "album.cue"), filepath.Join(dir, "album.flac")
+		generateTestFLACWithCover(t, audio, testSampleRate*2)
+
+		content := "FILE \"album.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Song\"\n    INDEX 01 00:00:00\n"
+		require.NoError(t, os.WriteFile(cue, []byte(content), 0o600))
+
+		resp := filteredQueue(t, dir, &xtractr.Xtract{SkipExtensions: []string{"flac"}, DeleteOrig: deleteOrig})
+		require.Equal(t, []string{filepath.Join(dir, "cover.png")}, resp.NewFiles)
+		require.Len(t, resp.Skipped, 1)
+
+		cover, err := os.ReadFile(filepath.Join(dir, "cover.png"))
+		require.NoError(t, err)
+		require.Equal(t, minimalPNG(t), cover)
+		require.FileExists(t, audio)
+		require.FileExists(t, cue)
+		require.ElementsMatch(t, []string{cue, audio}, resp.Retained)
+		require.Empty(t, resp.Refused)
+	}
 }
 
 func TestSkipExtensionTarHardLinkTarget(t *testing.T) {
