@@ -39,6 +39,67 @@ func TestTryRARCopiesProgress(t *testing.T) {
 	require.Equal(t, size, xFile.prog.Wrote)
 }
 
+func TestRARCopyTempRemoveKeepsRedirectedParent(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	out := filepath.Join(root, "out")
+	sub := filepath.Join(out, "sub")
+	outside := filepath.Join(root, "outside")
+
+	require.NoError(t, os.MkdirAll(sub, 0o750))
+	require.NoError(t, os.MkdirAll(outside, 0o750))
+
+	tmp := filepath.Join(sub, ".xtractr_rar_copy_test")
+	require.NoError(t, os.WriteFile(tmp, []byte("copy"), 0o600))
+
+	info, err := os.Lstat(tmp)
+	require.NoError(t, err)
+
+	err = os.Rename(sub, filepath.Join(out, "aside"))
+	require.NoError(t, err)
+
+	err = os.Symlink(outside, sub)
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	victim := filepath.Join(outside, ".xtractr_rar_copy_test")
+	require.NoError(t, os.WriteFile(victim, []byte("keep me"), 0o600))
+
+	outputFile{path: tmp, info: info}.remove()
+
+	data, err := os.ReadFile(victim)
+	require.NoError(t, err)
+	require.Equal(t, "keep me", string(data))
+}
+
+func TestPlaceRARFileCopyRejectsReplacedTemp(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	tmp := filepath.Join(out, ".xtractr_rar_copy_test")
+	dest := filepath.Join(out, "c.mkv")
+
+	require.NoError(t, os.WriteFile(tmp, []byte("copy"), 0o600))
+
+	info, err := os.Lstat(tmp)
+	require.NoError(t, err)
+
+	aside := filepath.Join(out, "aside")
+	require.NoError(t, os.Rename(tmp, aside))
+	require.NoError(t, os.WriteFile(tmp, []byte("someone else's"), 0o600))
+
+	xFile := &XFile{FilePath: "archive.rar", OutputDir: out}
+	err = xFile.placeRARFileCopy(outputFile{path: tmp, info: info}, dest)
+	require.ErrorIs(t, err, ErrInvalidPath)
+	require.NoFileExists(t, dest)
+
+	data, err := os.ReadFile(tmp)
+	require.NoError(t, err)
+	require.Equal(t, "someone else's", string(data))
+}
+
 func TestOpenExtractedRegularFollowsHardLinkFallback(t *testing.T) {
 	t.Parallel()
 

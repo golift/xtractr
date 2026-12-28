@@ -398,6 +398,49 @@ func TestSkipExtensionRARLongSkippedLink(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(out, "copy.mkv"))
 }
 
+func TestExtractRARHardLinkToSymlinkKeepsLink(t *testing.T) {
+	t.Parallel()
+
+	out := t.TempDir()
+	preexisting := filepath.Join(out, "preexisting.mkv")
+	require.NoError(t, os.WriteFile(preexisting, []byte("preexisting payload"), 0o600))
+
+	err := os.Symlink("preexisting.mkv", filepath.Join(out, "probe"))
+	if err != nil {
+		t.Skipf("symlinks unavailable on this platform: %v", err)
+	}
+
+	require.NoError(t, os.Remove(filepath.Join(out, "probe")))
+
+	src := writeRAR5(t,
+		rar5Member{name: "a.lnk", linkType: 1, target: "preexisting.mkv"},
+		rar5Member{name: "b.lnk", linkType: 4, target: "a.lnk"},
+	)
+	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
+		FilePath:  src,
+		OutputDir: out,
+		FileMode:  xtractr.DefaultFileMode,
+		DirMode:   xtractr.DefaultDirMode,
+	})
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	require.Equal(t, "preexisting payload", readExtracted(t, preexisting))
+
+	link := filepath.Join(out, "a.lnk")
+	hard := filepath.Join(out, "b.lnk")
+	linkInfo, err := os.Lstat(link)
+	require.NoError(t, err)
+	hardInfo, err := os.Lstat(hard)
+	require.NoError(t, err)
+	preInfo, err := os.Lstat(preexisting)
+	require.NoError(t, err)
+
+	require.NotZero(t, linkInfo.Mode()&os.ModeSymlink)
+	require.False(t, os.SameFile(hardInfo, preInfo), "hard link must not bind the symlink referent")
+	require.NotZero(t, hardInfo.Mode()&os.ModeSymlink, "hard link to a symlink must remain a symlink")
+	require.Equal(t, "preexisting payload", readExtracted(t, hard))
+}
+
 func TestExtractRARCopyAfterParentSymlinkSwap(t *testing.T) {
 	t.Parallel()
 
