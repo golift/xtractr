@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/nwaples/rardecode/v2"
 )
@@ -255,6 +256,8 @@ func rarHeaderError(err error, count int) error {
 
 func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 	files := []string{}
+	written := map[string]outputFile{}
+	x.skippedLinks = nil
 
 	for {
 		header, err := rarReader.Next()
@@ -266,21 +269,7 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 			return files, fmt.Errorf("rarReader.Next: %w", err)
 		}
 
-		file := &file{
-			Path:     x.clean(header.Name),
-			Data:     rarReader,
-			FileMode: header.Mode(),
-			Mtime:    header.ModificationTime,
-			Atime:    header.AccessTime,
-			Linkname: header.LinkTarget,
-		}
-
-		// RAR5 stores symlink targets in a redirection record (not file payload).
-		// Mode() already flags unix/windows symlinks; junctions still need ModeSymlink.
-		switch header.LinkType {
-		case rardecode.LinkTypeUnixSymlink, rardecode.LinkTypeWindowsSymlink, rardecode.LinkTypeWindowsJunction:
-			file.FileMode |= os.ModeSymlink
-		}
+		file := x.rarFile(rarReader, header)
 
 		if !x.pathWithinOutput(file.Path) {
 			// The file being written is trying to write outside of our base path. Malicious archive?
@@ -306,7 +295,11 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 		x.Debugf("Writing archived file: %s (packed: %d, unpacked: %d)",
 			file.Path, header.PackedSize, header.UnPackedSize)
 
-		fSize, err := x.write(file)
+		fSize, err := x.writeRAR(file, header.LinkType, written)
+		if errors.Is(err, errSkipEntry) {
+			continue
+		}
+
 		if err != nil {
 			return files, err
 		}
@@ -317,4 +310,209 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 	}
 
 	return x.cleanup(files)
+}
+
+func (x *XFile) rarFile(rarReader *rardecode.ReadCloser, header *rardecode.FileHeader) *file {
+	out := &file{
+		Path:     x.clean(header.Name),
+		Data:     rarReader,
+		FileMode: header.Mode(),
+		Mtime:    header.ModificationTime,
+		Atime:    header.AccessTime,
+		Linkname: header.LinkTarget,
+	}
+
+	// RAR5 stores symlink targets in a redirection record (not file payload).
+	// Mode() already flags unix/windows symlinks; junctions still need ModeSymlink.
+	switch header.LinkType {
+	case rardecode.LinkTypeUnixSymlink, rardecode.LinkTypeWindowsSymlink, rardecode.LinkTypeWindowsJunction:
+		out.FileMode |= os.ModeSymlink
+	}
+
+	return out
+}
+
+// writeRAR writes one member. A RAR5 hard link or identical-file copy has no
+// payload, only the name of an earlier member. written maps each member name
+// to the regular file this pass wrote for it, and only those can be a source.
+func (x *XFile) writeRAR(file *file, linkType byte, written map[string]outputFile) (uint64, error) {
+	name := file.Path
+
+	if linkType == rardecode.LinkTypeHardLink || linkType == rardecode.LinkTypeFileCopy {
+		return x.writeRARLink(file, linkType == rardecode.LinkTypeHardLink, written)
+	}
+
+	delete(written, name)
+
+	size, err := x.write(file)
+	if err != nil {
+		return size, err
+	}
+
+	delete(x.skippedLinks, name) // This entry replaces a skipped link.
+
+	if file.FileMode&os.ModeSymlink == 0 {
+		noteRAR(written, name, file.Path)
+	}
+
+	return size, nil
+}
+
+// writeRARLink links or copies an earlier member. It fails when that member was
+// not extracted, so the caller does not treat an empty file as a good extract.
+func (x *XFile) writeRARLink(file *file, hard bool, written map[string]outputFile) (uint64, error) {
+	name := file.Path
+
+	source, err := x.rarLinkSource(file, written)
+	if err != nil {
+		return 0, err
+	}
+
+	if !x.resolvedWithinOutput(filepath.Dir(file.Path)) {
+		return 0, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, file.Path)
+	}
+
+	var size uint64
+
+	switch linked, err := x.hardLinkRAR(file, source, hard); {
+	case err != nil:
+		return 0, err
+	case linked:
+		written[name] = outputFile{path: file.Path, info: source.info}
+	default:
+		size, err = x.copyRAR(file, source)
+		if err != nil {
+			return size, err
+		}
+
+		noteRAR(written, name, file.Path)
+	}
+
+	delete(x.skippedLinks, name)
+
+	return size, nil
+}
+
+// rarLinkSource returns the file this pass wrote for the member a link names.
+func (x *XFile) rarLinkSource(file *file, written map[string]outputFile) (outputFile, error) {
+	target := x.clean(file.Linkname)
+	if filepath.IsAbs(file.Linkname) || !x.pathWithinOutput(target) {
+		return outputFile{}, fmt.Errorf("%s: %w: %s (from: %s)", x.FilePath, ErrInvalidPath, target, file.Linkname)
+	}
+
+	if x.skipHardLink(file.Path, target) {
+		return outputFile{}, errSkipEntry
+	}
+
+	source, found := written[target]
+	if !found || !source.isAt(source.path) || !x.resolvedWithinOutput(source.path) {
+		return outputFile{}, fmt.Errorf("%s: %w: %s => %s", x.FilePath, ErrLinkTarget, file.Path, file.Linkname)
+	}
+
+	return source, nil
+}
+
+// hardLinkRAR reports true when file.Path needs no copy: it is a hard link to
+// source, or it is source. When the link cannot be made the caller writes a
+// copy, because a symlink breaks once either file is moved.
+func (x *XFile) hardLinkRAR(file *file, source outputFile, hard bool) (bool, error) {
+	if source.isAt(file.Path) {
+		// Two hard links are the same file too. A copy must replace one of
+		// those, but not the source itself under another spelling of its path.
+		// Names that differ only by case stay linked: on most Windows and macOS
+		// disks they are one file, and replacing it would delete the source.
+		return hard || strings.EqualFold(resolveExisting(file.Path), resolveExisting(source.path)), nil
+	}
+
+	if !hard {
+		return false, nil
+	}
+
+	rel, err := filepath.Rel(x.OutputDir, source.path)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, source.path)
+	}
+
+	err = x.mkDir(filepath.Dir(file.Path), time.Time{})
+	if err != nil {
+		return false, fmt.Errorf("making rar link parent dir: %w", err)
+	}
+
+	err = x.createHardLink(file.Path, rel)
+	if IsLimitError(err) || errors.Is(err, ErrInvalidPath) {
+		return false, err
+	}
+
+	if err != nil {
+		x.Debugf("Copying archived hard link: %s: %v", file.Path, err)
+
+		return false, nil
+	}
+
+	if !source.isAt(file.Path) { // createHardLink wrote its symlink fallback.
+		x.uncountExtracted()
+
+		return false, nil
+	}
+
+	return true, nil
+}
+
+// copyRAR writes source's data to file.Path as a separate file.
+func (x *XFile) copyRAR(file *file, source outputFile) (uint64, error) {
+	err := x.clearRARCopy(file.Path)
+	if err != nil {
+		return 0, err
+	}
+
+	src, err := os.Open(source.path)
+	if err != nil {
+		return 0, fmt.Errorf("%s: opening rar file copy source: %w", x.FilePath, err)
+	}
+	defer src.Close()
+
+	file.Data = src
+
+	return x.write(file)
+}
+
+// clearRARCopy removes an old file at path. It can be a hard link to the
+// source, and writing through it would truncate both.
+func (x *XFile) clearRARCopy(path string) error {
+	linkWrite.RLock()
+	defer linkWrite.RUnlock()
+
+	if !x.resolvedWithinOutput(filepath.Dir(path)) {
+		return fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, path)
+	}
+
+	info, err := os.Lstat(path)
+	if err != nil || info.IsDir() {
+		return nil
+	}
+
+	err = os.Remove(path)
+	if err != nil {
+		return fmt.Errorf("%s: replacing file with rar file copy: %w", x.FilePath, err)
+	}
+
+	return nil
+}
+
+// noteRAR records the regular file written for name. The identity is read after
+// the write, because exFAT changes it when an empty file gets its first data.
+// On Windows, Lstat leaves the identity unread and the first SameFile call opens
+// the path to get it. Calling it here reads this file, not a later replacement.
+func noteRAR(written map[string]outputFile, name, path string) {
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode().IsRegular() && os.SameFile(info, info) {
+		written[name] = outputFile{path: path, info: info}
+	}
+}
+
+// isAt reports whether path names this file.
+func (f outputFile) isAt(path string) bool {
+	info, err := os.Lstat(path)
+
+	return err == nil && os.SameFile(info, f.info)
 }
