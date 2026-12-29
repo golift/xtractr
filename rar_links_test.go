@@ -163,6 +163,31 @@ func TestExtractRARCopyReplacesHardLink(t *testing.T) {
 	}
 }
 
+// TestExtractRARLinkSourceReplaced replaces the first name of a hard-linked
+// file. The second name still has the data, so it is still a source.
+func TestExtractRARLinkSourceReplaced(t *testing.T) {
+	t.Parallel()
+
+	for name, linkType := range rarLinkTypes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			out := t.TempDir()
+			_, err := extractRARLinks(writeRAR5(t,
+				rar5Member{name: "a.mkv", data: rarLinkPayload},
+				rar5Member{name: "b.mkv", linkType: rardecode.LinkTypeHardLink, target: "a.mkv"},
+				rar5Member{name: "other.mkv", data: "other"},
+				rar5Member{name: "a.mkv", linkType: rardecode.LinkTypeFileCopy, target: "other.mkv"},
+				rar5Member{name: "c.mkv", linkType: linkType, target: "b.mkv"},
+			), out)
+			require.NoError(t, err)
+			requireFile(t, "other", out, "a.mkv")
+			requireFile(t, rarLinkPayload, out, "b.mkv")
+			requireFile(t, rarLinkPayload, out, "c.mkv")
+		})
+	}
+}
+
 // TestExtractRARLinkEscapedParent keeps a link out of a folder that leads
 // outside the output folder.
 func TestExtractRARLinkEscapedParent(t *testing.T) {

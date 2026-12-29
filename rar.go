@@ -374,7 +374,7 @@ func (x *XFile) writeRARLink(file *file, hard bool, written map[string]outputFil
 	case err != nil:
 		return 0, err
 	case linked:
-		written[name] = source
+		written[name] = outputFile{path: file.Path, info: source.info}
 	default:
 		size, err = x.copyRAR(file, source)
 		if err != nil {
@@ -415,6 +415,8 @@ func (x *XFile) hardLinkRAR(file *file, source outputFile, hard bool) (bool, err
 	if source.isAt(file.Path) {
 		// Two hard links are the same file too. A copy must replace one of
 		// those, but not the source itself under another spelling of its path.
+		// Names that differ only by case stay linked: on most Windows and macOS
+		// disks they are one file, and replacing it would delete the source.
 		return hard || strings.EqualFold(resolveExisting(file.Path), resolveExisting(source.path)), nil
 	}
 
@@ -495,7 +497,8 @@ func (x *XFile) clearRARCopy(path string) error {
 
 // noteRAR records the regular file written for name. The identity is read after
 // the write, because exFAT changes it when an empty file gets its first data.
-// SameFile loads it now; Windows otherwise looks it up on first use.
+// On Windows, Lstat leaves the identity unread and the first SameFile call opens
+// the path to get it. Calling it here reads this file, not a later replacement.
 func noteRAR(written map[string]outputFile, name, path string) {
 	info, err := os.Lstat(path)
 	if err == nil && info.Mode().IsRegular() && os.SameFile(info, info) {
