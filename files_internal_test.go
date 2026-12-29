@@ -392,7 +392,7 @@ func TestOpenExtractFileRetriesWhenOpenSeesSymlink(t *testing.T) {
 		return openFileNoFollow(path, flags, mode)
 	}
 
-	fout, usedPath, err := openExtractFileWith(opener, dest, 0o600)
+	fout, usedPath, _, err := openExtractFileWith(opener, dest, 0o600)
 	require.NoError(t, err)
 	assert.Equal(t, dest, usedPath)
 	assert.GreaterOrEqual(t, calls, 3)
@@ -433,7 +433,7 @@ func TestOpenExtractFileRetriesWhenFileVanishes(t *testing.T) {
 		return openFileNoFollow(path, flags, mode)
 	}
 
-	fout, usedPath, err := openExtractFileWith(opener, dest, 0o600)
+	fout, usedPath, _, err := openExtractFileWith(opener, dest, 0o600)
 	require.NoError(t, err)
 	assert.Equal(t, dest, usedPath)
 	assert.GreaterOrEqual(t, calls, 3)
@@ -452,7 +452,10 @@ func TestOpenExtractFileConflictExhaustion(t *testing.T) {
 		return nil, errExtractSymlink
 	}
 
-	_, _, err := openExtractFileWith(opener, dest, 0o600)
+	fopened, _, created, err := openExtractFileWith(opener, dest, 0o600)
+
+	require.Nil(t, fopened)
+	require.False(t, created)
 	require.ErrorIs(t, err, errExtractConflict)
 	require.ErrorIs(t, err, errExtractSymlink)
 }
@@ -465,7 +468,10 @@ func TestOpenExtractFileNotExistExhaustion(t *testing.T) {
 		return nil, os.ErrNotExist
 	}
 
-	_, _, err := openExtractFileWith(opener, dest, 0o600)
+	fopened, _, created, err := openExtractFileWith(opener, dest, 0o600)
+
+	require.Nil(t, fopened)
+	require.False(t, created)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NotErrorIs(t, err, errExtractConflict)
 }

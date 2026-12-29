@@ -241,9 +241,9 @@ func TestPreserveModeExisting(t *testing.T) {
 	archive := modeTar(t, []modeEntry{{"dir/", 0o700}, {"dir/key", 0o600}, {"dir/tight", 0o644}})
 	modeExtract(t, "a.tar", archive, &xtractr.XFile{OutputDir: out, PreserveMode: true})
 
-	assertMode(t, 0o755, dir)          // not this extract's folder.
-	assertMode(t, 0o600, dir, "key")   // not left readable by others.
-	assertMode(t, 0o600, dir, "tight") // not opened up either.
+	assertMode(t, 0o755, dir)                      // not this extract's folder.
+	assertMode(t, 0o600, dir, "key")               // not left readable by others.
+	assertMode(t, allowed(t, 0o644), dir, "tight") // gets the archive mode, less umask.
 }
 
 func TestPreserveModeSquashRoot(t *testing.T) {
@@ -289,4 +289,56 @@ func TestQueuePreserveModeSurvivesArchivePasses(t *testing.T) {
 
 	assertMode(t, 0o600, dir, "outer-key")
 	assertMode(t, 0o600, dir, "inner-key")
+}
+
+// A file that already exists gets the archive's permissions, less umask, even
+// when that adds bits, as tar and unzip do.
+func TestPreserveModeExistingGetsArchiveMode(t *testing.T) {
+	t.Parallel()
+	skipWithoutModes(t)
+
+	out := filepath.Join(t.TempDir(), "out")
+	dir := filepath.Join(out, "dir")
+
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+
+	for _, name := range []string{"run", "key"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("old"), 0o600))
+		require.NoError(t, os.Chmod(filepath.Join(dir, name), 0o644)) //nolint:gosec // the mode under test.
+	}
+
+	archive := modeTar(t, []modeEntry{{"dir/run", 0o755}, {"dir/key", 0o600}})
+	modeExtract(t, "a.tar", archive, &xtractr.XFile{OutputDir: out, PreserveMode: true})
+
+	assertMode(t, allowed(t, 0o755), dir, "run") // execute bits are added.
+	assertMode(t, 0o600, dir, "key")             // and a private member is still tightened.
+}
+
+// A folder made for a member before its own entry gets the entry's mode, less
+// umask, even when that adds bits DirMode left out.
+func TestPreserveModeLateDirGetsArchiveMode(t *testing.T) {
+	t.Parallel()
+	skipWithoutModes(t)
+
+	out := filepath.Join(t.TempDir(), "out")
+	archive := modeTar(t, []modeEntry{{"shared/file", 0o644}, {"shared/", 0o775}})
+	modeExtract(t, "a.tar", archive, &xtractr.XFile{OutputDir: out, DirMode: 0o700, PreserveMode: true})
+
+	assertMode(t, allowed(t, 0o775), out, "shared")
+}
+
+// Without PreserveMode an existing file keeps its permissions.
+func TestPreserveModeOffKeepsExistingMode(t *testing.T) {
+	t.Parallel()
+	skipWithoutModes(t)
+
+	out := filepath.Join(t.TempDir(), "out")
+	require.NoError(t, os.MkdirAll(out, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(out, "run"), []byte("old"), 0o600))
+	require.NoError(t, os.Chmod(filepath.Join(out, "run"), 0o644)) //nolint:gosec // the mode under test.
+
+	archive := modeTar(t, []modeEntry{{"run", 0o755}})
+	modeExtract(t, "a.tar", archive, &xtractr.XFile{OutputDir: out})
+
+	assertMode(t, 0o644, out, "run")
 }
