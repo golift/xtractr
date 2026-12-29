@@ -153,7 +153,8 @@ type XFile struct {
 	OutputDir string
 	// FileMode is the mode passed to open for extracted files. Umask still
 	// applies. Zero uses DefaultFileMode. Setuid, setgid, and sticky are
-	// discarded. Archive execute bits are kept only when PreserveExec is set.
+	// discarded. Archive execute bits are kept only when PreserveExec or
+	// PreserveMode is set.
 	FileMode os.FileMode
 	// DirMode is the mode for extracted directories. Umask still applies.
 	// Zero uses DefaultDirMode. Setuid, setgid, and sticky are discarded.
@@ -190,9 +191,10 @@ type XFile struct {
 	// PreserveMode writes files and folders with the permissions stored in the
 	// archive, and is for callers that would otherwise run tar or unzip. Umask
 	// still applies. FileMode and DirMode are used for a member with none. The
-	// owner can always read a file and use a folder. Setuid, setgid, and sticky
-	// are discarded. OutputDir and folders that already exist are not changed.
-	// PreserveExec has no effect when this is set.
+	// owner can always read a new file, and use a new folder that has a mode in
+	// the archive. Setuid, setgid, and sticky are discarded. OutputDir and folders
+	// that already exist are not changed, and a file that already exists is never
+	// given more permissions. PreserveExec has no effect when this is set.
 	PreserveMode bool
 	// DisableSparse writes zero bytes instead of holes. Off, a run of 32 KiB
 	// of zeros is stored as a hole. A hole at the end of a file is closed with
