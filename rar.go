@@ -280,7 +280,7 @@ func (x *XFile) unrar(rarReader *rardecode.ReadCloser) ([]string, error) {
 		if header.IsDir {
 			x.Debugf("Writing archived directory: %s", file.Path)
 
-			err = x.mkDir(file.Path, header.ModificationTime)
+			err = x.mkDirEntry(file.Path, header.Mode(), header.ModificationTime)
 			if err != nil {
 				return files, fmt.Errorf("making rar file dir: %w", err)
 			}

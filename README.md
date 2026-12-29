@@ -223,6 +223,13 @@ type XFile struct {
 	// PreserveExec keeps archive execute bits for each class FileMode already
 	// grants. Off, FileMode is the mode passed to open. Umask still applies.
 	PreserveExec bool
+	// PreserveMode writes files and folders with the permissions stored in the
+	// archive, and is for callers that would otherwise run tar or unzip. Umask
+	// still applies. FileMode and DirMode are used for a member with none. The
+	// owner can always read a file and use a folder. Setuid, setgid, and sticky
+	// are discarded. OutputDir and folders that already exist are not changed.
+	// PreserveExec has no effect when this is set.
+	PreserveMode bool
 	// DisableSparse writes zero bytes instead of holes. Off, a run of 32 KiB
 	// of zeros is stored as a hole. A hole at the end of a file is closed with
 	// one zero byte so the file keeps its size.

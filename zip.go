@@ -118,7 +118,7 @@ func (x *XFile) zipPrepareEntries(
 		files = append(files, filepath.Join(x.OutputDir, decodedName))
 
 		if zipFile.FileInfo().IsDir() {
-			err := x.mkDir(cleanPath, zipFile.Modified)
+			err := x.mkDirEntry(cleanPath, zipFile.Mode(), zipFile.Modified)
 			if err != nil {
 				return nil, files, fmt.Errorf("%s: making zipFile dir: %w", x.FilePath, err)
 			}
@@ -181,7 +181,7 @@ func (x *XFile) unzipWithName(zipFile *zip.File, name string) (size uint64, path
 	if zipFile.FileInfo().IsDir() {
 		x.Debugf("Writing archived directory: %s", file.Path)
 
-		err = x.mkDir(file.Path, zipFile.Modified)
+		err = x.mkDirEntry(file.Path, zipFile.Mode(), zipFile.Modified)
 		closeNamed(zFile, &err)
 
 		if err != nil {

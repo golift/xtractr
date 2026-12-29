@@ -42,6 +42,13 @@ type Xtract struct {
 	// PreserveExec keeps archive execute bits for each class FileMode already
 	// grants. Off, Config.FileMode is the mode passed to open. Umask still applies.
 	PreserveExec bool
+	// PreserveMode writes files and folders with the permissions stored in the
+	// archive, and is for callers that would otherwise run tar or unzip. Umask
+	// still applies. FileMode and DirMode are used for a member with none. The
+	// owner can always read a file and use a folder. Setuid, setgid, and sticky
+	// are discarded. OutputDir and folders that already exist are not changed.
+	// PreserveExec has no effect when this is set.
+	PreserveMode bool
 	// Callback Function, runs twice per queued item.
 	CBFunction func(*Response)
 	// Callback Channel, msg sent twice per queued item.
@@ -298,6 +305,7 @@ func folderResponse(resp *Response, subDir, output string) *Response {
 			TempFolder:       resp.X.TempFolder,
 			LogFile:          resp.X.LogFile,
 			PreserveExec:     resp.X.PreserveExec,
+			PreserveMode:     resp.X.PreserveMode,
 			SkipExtensions:   resp.X.SkipExtensions,
 			Updates:          resp.X.Updates,
 			Progress:         resp.X.Progress,
@@ -399,6 +407,7 @@ func (x *Xtractr) decompressFiles(resp *Response) error {
 			ExtrasMaxDepth: resp.X.ExtrasMaxDepth,
 			APEOpts:        resp.X.APEOpts,
 			PreserveExec:   resp.X.PreserveExec,
+			PreserveMode:   resp.X.PreserveMode,
 			SkipExtensions: resp.X.SkipExtensions,
 		},
 		Started:  resp.Started,
@@ -545,6 +554,7 @@ func (x *Xtractr) processArchive(filename string, resp *Response) (uint64, []str
 		FileMode:       x.config.FileMode,
 		DirMode:        x.config.DirMode,
 		PreserveExec:   resp.X.PreserveExec,
+		PreserveMode:   resp.X.PreserveMode,
 		SkipExtensions: resp.X.SkipExtensions,
 		DisableSparse:  x.config.DisableSparse,
 		Suffix:         x.config.Suffix,

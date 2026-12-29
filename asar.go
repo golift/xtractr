@@ -269,11 +269,17 @@ func requireUnpackedRegular(src *os.File) error {
 
 // asarFileMode is the only permission bit an ASAR entry can store. The header
 // has an executable flag and no Unix mode. When PreserveExec is set, fileMode
-// keeps that execute bit for each class FileMode already grants access.
+// keeps that execute bit for each class FileMode already grants access. That is
+// the whole mode when PreserveMode is set.
 func (x *XFile) asarFileMode(asarFile *asar.File) os.FileMode {
-	if asarFile.Executable {
-		return executePermMask
+	if !asarFile.Executable {
+		return 0
 	}
 
-	return 0
+	if x.PreserveMode {
+		mode := permMode(x.FileMode, DefaultFileMode)
+		return mode | preservedExec(executePermMask, mode)
+	}
+
+	return executePermMask
 }
