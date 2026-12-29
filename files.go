@@ -153,7 +153,8 @@ type XFile struct {
 	OutputDir string
 	// FileMode is the mode passed to open for extracted files. Umask still
 	// applies. Zero uses DefaultFileMode. Setuid, setgid, and sticky are
-	// discarded. Archive execute bits are kept only when PreserveExec is set.
+	// discarded. Archive execute bits are kept only when PreserveExec or
+	// PreserveMode is set.
 	FileMode os.FileMode
 	// DirMode is the mode for extracted directories. Umask still applies.
 	// Zero uses DefaultDirMode. Setuid, setgid, and sticky are discarded.
@@ -187,6 +188,14 @@ type XFile struct {
 	// PreserveExec keeps archive execute bits for each class FileMode already
 	// grants. Off, FileMode is the mode passed to open. Umask still applies.
 	PreserveExec bool
+	// PreserveMode writes files and folders with the permissions stored in the
+	// archive, and is for callers that would otherwise run tar or unzip. Umask
+	// still applies. FileMode and DirMode are used for a member with none. The
+	// owner can always read a new file, and use a new folder that has a mode in
+	// the archive. Setuid, setgid, and sticky are discarded. OutputDir and folders
+	// that already exist are not changed, and a file that already exists is never
+	// given more permissions. PreserveExec has no effect when this is set.
+	PreserveMode bool
 	// DisableSparse writes zero bytes instead of holes. Off, a run of 32 KiB
 	// of zeros is stored as a hole. A hole at the end of a file is closed with
 	// one zero byte so the file keeps its size. Progress and the byte caps
@@ -240,6 +249,10 @@ type XFile struct {
 	// squash the one that holds the files. Guarded by plantedMu: password
 	// retries copy XFile, so the lock cannot live on it.
 	topDirs map[string]struct{}
+	// madeDirs are the folders this extract created. With PreserveMode, one made
+	// for a member gets its own mode when its entry comes later. Guarded by
+	// plantedMu, same as topDirs.
+	madeDirs map[string]struct{}
 	// dirTimes are the archive's own times for directory entries. A file
 	// written into a folder resets that folder's time, so these are applied
 	// after the last member. A zero time is a parent created for a member

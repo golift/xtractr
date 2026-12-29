@@ -864,6 +864,11 @@ func TestASARFileModeStoresExecuteOnly(t *testing.T) {
 
 	assert.Equal(t, os.FileMode(0), (&XFile{}).asarFileMode(&asar.File{}))
 	assert.Equal(t, os.FileMode(0o111), (&XFile{}).asarFileMode(&asar.File{Executable: true}))
+
+	// The flag is not a mode by itself, so PreserveMode adds it to FileMode.
+	preserve := &XFile{FileMode: 0o640, PreserveMode: true}
+	assert.Equal(t, os.FileMode(0o750), preserve.fileMode(preserve.asarFileMode(&asar.File{Executable: true})))
+	assert.Equal(t, os.FileMode(0o640), preserve.fileMode(preserve.asarFileMode(&asar.File{})))
 }
 
 func TestDirModeUsesConfiguredMode(t *testing.T) {

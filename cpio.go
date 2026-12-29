@@ -88,7 +88,7 @@ func (x *XFile) uncpioFile(cpioFile *cpio.Header, cpioReader *cpio.Reader) (uint
 	}
 
 	if cpioFile.Mode.IsDir() || cpioFile.FileInfo().IsDir() {
-		err := x.mkDir(file.Path, cpioFile.ModTime)
+		err := x.mkDirEntry(file.Path, file.FileMode, cpioFile.ModTime)
 		if err != nil {
 			return 0, fmt.Errorf("making cpio dir: %w", err)
 		}

@@ -33,7 +33,7 @@ type Config struct {
 	// FileMode is the mode passed to open for extracted files. Umask still
 	// applies. Zero uses DefaultFileMode. Setuid, setgid, and sticky are
 	// discarded. Archive execute bits are kept only when the Xtract or XFile
-	// sets PreserveExec.
+	// sets PreserveExec or PreserveMode.
 	FileMode os.FileMode
 	// DirMode is the mode for extracted directories. Umask still applies.
 	// Zero uses DefaultDirMode. Setuid, setgid, and sticky are discarded.

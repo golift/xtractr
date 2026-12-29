@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -337,10 +338,12 @@ func rebasePaths(paths []string, oldBase, newBase string) []string {
 // Permission triads. FileMode supplies read and write. When PreserveExec is set,
 // an execute bit stored in the archive is kept only for a triad FileMode already
 // grants some access, so a 6 beside an archive 7 becomes 7, a 4 becomes 5, and a
-// 0 stays 0. DirMode is used as given. Umask still applies at open. A zero
+// 0 stays 0. DirMode is used as given. When PreserveMode is set, the archive
+// supplies all of it instead. Umask still applies at open. A zero
 // configured mode uses the package default. Setuid, setgid, and sticky are discarded.
 const (
 	ownerPermMask   os.FileMode = 0o700
+	ownerReadMask   os.FileMode = 0o400
 	groupPermMask   os.FileMode = 0o070
 	otherPermMask   os.FileMode = 0o007
 	executePermMask os.FileMode = 0o111
@@ -361,6 +364,10 @@ func permMode(mode, fallback os.FileMode) os.FileMode {
 // execute bits are kept for each triad this mode already grants.
 func (x *XFile) fileMode(archive os.FileMode) os.FileMode {
 	mode := permMode(x.FileMode, DefaultFileMode)
+	if x.PreserveMode {
+		return permMode(archive, mode) | ownerReadMask
+	}
+
 	if !x.PreserveExec {
 		return mode
 	}
@@ -371,6 +378,79 @@ func (x *XFile) fileMode(archive os.FileMode) os.FileMode {
 // dirMode is the mode passed to mkdir.
 func (x *XFile) dirMode() os.FileMode {
 	return permMode(x.DirMode, DefaultDirMode)
+}
+
+// entryDirMode is the mode for a folder with its own entry in the archive.
+func (x *XFile) entryDirMode(archive os.FileMode) os.FileMode {
+	if !x.PreserveMode || archive.Perm() == 0 {
+		return x.dirMode()
+	}
+
+	return archive.Perm() | ownerPermMask // The rest of the extract writes in it.
+}
+
+// tightenDir removes permissions the archive does not give a folder that was
+// created for a member before its own entry was read. Nothing is added, so
+// umask holds. A folder that was there before the extract is not changed.
+func (x *XFile) tightenDir(path string, archive os.FileMode) {
+	if !x.PreserveMode || archive.Perm() == 0 || !x.madeDir(path) {
+		return
+	}
+
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return
+	}
+
+	extra := info.Mode().Perm() &^ x.entryDirMode(archive)
+	if extra == 0 {
+		return
+	}
+
+	err = os.Chmod(path, info.Mode()&^extra)
+	if err != nil {
+		x.Debugf("Setting folder permissions: %v", err)
+	}
+}
+
+// tightenFile removes permissions the archive does not give a file. The mode
+// passed to open has no effect on a file that was already there, and a private
+// member must not be written into one that others can read.
+func (x *XFile) tightenFile(fout *os.File, info os.FileInfo, archive os.FileMode) {
+	// Windows only has a read-only flag, and setting it blocks the file times.
+	if !x.PreserveMode || runtime.GOOS == "windows" {
+		return
+	}
+
+	extra := info.Mode().Perm() &^ x.fileMode(archive)
+	if extra == 0 {
+		return
+	}
+
+	err := fout.Chmod(info.Mode() &^ extra)
+	if err != nil {
+		x.Debugf("Setting file permissions: %v", err)
+	}
+}
+
+func (x *XFile) noteMadeDir(path string) {
+	plantedMu.Lock()
+	defer plantedMu.Unlock()
+
+	if x.madeDirs == nil {
+		x.madeDirs = map[string]struct{}{}
+	}
+
+	x.madeDirs[filepath.Clean(path)] = struct{}{}
+}
+
+func (x *XFile) madeDir(path string) bool {
+	plantedMu.Lock()
+	defer plantedMu.Unlock()
+
+	_, made := x.madeDirs[filepath.Clean(path)]
+
+	return made
 }
 
 // preservedExec returns archive execute bits for triads that configured already allows.
@@ -413,21 +493,27 @@ func openStatFile(path string) (*os.File, os.FileInfo, error) {
 // an entry first and audits afterwards, and a mkdir or Chtimes by pathname in
 // that window would follow a link the audit then rolls back.
 func (x *XFile) mkDir(path string, mtime time.Time) error {
+	return x.mkDirEntry(path, 0, mtime)
+}
+
+// mkDirEntry is mkDir for a folder that has its own entry in the archive. The
+// mode stored there is used when PreserveMode is set.
+func (x *XFile) mkDirEntry(path string, mode os.FileMode, mtime time.Time) error {
 	linkWrite.RLock()
 	defer linkWrite.RUnlock()
 
-	return x.mkDirLocked(path, mtime)
+	return x.mkDirLocked(path, mode, mtime)
 }
 
 // mkDirLocked is mkDir for a caller that holds linkWrite.
-func (x *XFile) mkDirLocked(path string, mtime time.Time) error {
+func (x *XFile) mkDirLocked(path string, mode os.FileMode, mtime time.Time) error {
 	// Check before creating so we do not mkdir (or Chtimes) through a symlink
 	// that already points outside OutputDir.
 	if !x.resolvedWithinOutput(path) {
 		return fmt.Errorf("%s: %w: %s resolves outside the output folder", x.FilePath, ErrInvalidPath, path)
 	}
 
-	err := x.mkdirAllCounted(path)
+	err := x.mkdirAllCounted(path, x.entryDirMode(mode))
 	if err != nil {
 		return err
 	}
@@ -437,6 +523,7 @@ func (x *XFile) mkDirLocked(path string, mtime time.Time) error {
 		return fmt.Errorf("%s: %w: %s resolves outside the output folder", x.FilePath, ErrInvalidPath, path)
 	}
 
+	x.tightenDir(path, mode)
 	x.noteTopDir(path)
 	x.noteDirTime(path, mtime)
 	x.noteWritten(path)
@@ -573,8 +660,8 @@ func (x *XFile) squashPaths(files []string) []string {
 // mkdirAllCounted creates each missing component under OutputDir with os.Mkdir
 // so MaxFiles charges one slot per new directory. EEXIST from a parallel worker
 // is not counted. The caller-provided OutputDir itself is created if needed
-// but is not charged.
-func (x *XFile) mkdirAllCounted(path string) error {
+// but is not charged. mode is for path; its parents get DirMode.
+func (x *XFile) mkdirAllCounted(path string, mode os.FileMode) error {
 	path = filepath.Clean(path)
 	base := filepath.Clean(x.OutputDir)
 	perm := x.dirMode()
@@ -592,6 +679,10 @@ func (x *XFile) mkdirAllCounted(path string) error {
 	}
 
 	for _, dir := range dirs {
+		if dir == path {
+			perm = mode
+		}
+
 		err := x.mkdirComponent(dir, perm)
 		if err != nil {
 			return err
@@ -635,6 +726,8 @@ func (x *XFile) mkdirComponent(dir string, perm os.FileMode) error {
 
 			return err
 		}
+
+		x.noteMadeDir(dir)
 
 		return nil
 	case errors.Is(err, os.ErrExist):
@@ -798,7 +891,7 @@ func (x *XFile) openOutputFile(file *file) (*os.File, outputFile, error) {
 	linkWrite.RLock()
 	defer linkWrite.RUnlock()
 
-	err := x.mkDirLocked(filepath.Dir(file.Path), time.Time{})
+	err := x.mkDirLocked(filepath.Dir(file.Path), 0, time.Time{})
 	if err != nil {
 		return nil, outputFile{}, fmt.Errorf("writing archived file '%s' parent folder: %w", filepath.Base(file.Path), err)
 	}
@@ -815,6 +908,8 @@ func (x *XFile) openOutputFile(file *file) (*os.File, outputFile, error) {
 
 		return nil, outputFile{}, fmt.Errorf("stat extract file: %w", err)
 	}
+
+	x.tightenFile(fout, info, file.FileMode)
 
 	return fout, outputFile{path: used, info: info}, nil
 }

@@ -194,7 +194,7 @@ func (x *XFile) untarFile(header *tar.Header, tarReader *tar.Reader) (uint64, er
 	case tar.TypeDir:
 		x.Debugf("Writing archived directory: %s", file.Path)
 
-		err := x.mkDir(file.Path, header.ModTime)
+		err := x.mkDirEntry(file.Path, file.FileMode, header.ModTime)
 		if err != nil {
 			return 0, fmt.Errorf("making tar file dir: %w", err)
 		}

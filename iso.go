@@ -144,7 +144,7 @@ func (x *XFile) uniso(isoFile *iso9660.File, parent string) (uint64, []string, e
 				x.FilePath, ErrInvalidPath, dirPath, isoFile.Name())
 		}
 
-		err := x.mkDir(dirPath, isoFile.ModTime())
+		err := x.mkDirEntry(dirPath, isoFile.Mode(), isoFile.ModTime())
 		if err != nil {
 			return 0, nil, fmt.Errorf("making iso directory %s: %w", isoFile.Name(), err)
 		}

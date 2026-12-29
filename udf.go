@@ -104,7 +104,7 @@ func (x *XFile) unUDFDir(udfImage *udf.Udf, entry *udf.File, parent string) (uin
 			x.FilePath, ErrInvalidPath, cleanPath, entry.Name())
 	}
 
-	err := x.mkDir(cleanPath, entry.ModTime())
+	err := x.mkDirEntry(cleanPath, entry.Mode(), entry.ModTime())
 	if err != nil {
 		return 0, nil, fmt.Errorf("making UDF directory %s: %w", entry.Name(), err)
 	}
