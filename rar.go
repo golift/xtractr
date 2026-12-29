@@ -368,6 +368,10 @@ func (x *XFile) writeRARLink(file *file, hard bool, written map[string]outputFil
 		return 0, err
 	}
 
+	if !x.resolvedWithinOutput(filepath.Dir(file.Path)) {
+		return 0, fmt.Errorf("%s: %w: %s", x.FilePath, ErrInvalidPath, file.Path)
+	}
+
 	var size uint64
 
 	switch linked, err := x.hardLinkRAR(file, source, hard); {

@@ -212,6 +212,24 @@ func TestExtractRARLinkEscapedParent(t *testing.T) {
 	}
 }
 
+// TestExtractRARLinkEscapedSameFile rejects the same folder when the file there
+// is already a hard link to the source, so there is nothing to write.
+func TestExtractRARLinkEscapedSameFile(t *testing.T) {
+	t.Parallel()
+	skipWithoutSymlinks(t)
+
+	out, outside := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(out, "a.mkv"), []byte("old"), 0o600))
+	require.NoError(t, os.Link(filepath.Join(out, "a.mkv"), filepath.Join(outside, "b.mkv")))
+	require.NoError(t, os.Symlink(outside, filepath.Join(out, "sub")))
+
+	_, err := extractRARLinks(writeRAR5(t,
+		rar5Member{name: "a.mkv", data: rarLinkPayload},
+		rar5Member{name: "sub/b.mkv", linkType: rardecode.LinkTypeHardLink, target: "a.mkv"},
+	), out)
+	require.ErrorIs(t, err, xtractr.ErrInvalidPath)
+}
+
 // TestExtractRARLinkLongNames uses names the filesystem rejects. The source is
 // found under its shortened name. The link that cannot be made is a copy.
 func TestExtractRARLinkLongNames(t *testing.T) {
