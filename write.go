@@ -389,9 +389,10 @@ func (x *XFile) entryDirMode(archive os.FileMode) os.FileMode {
 	return archive.Perm() | ownerPermMask // The rest of the extract writes in it.
 }
 
-// tightenDir removes permissions the archive does not give a folder that was
-// created for a member before its own entry was read. Nothing is added, so
-// umask holds. A folder that was there before the extract is not changed.
+// tightenDir sets the permissions of a folder that was created for a member
+// before its own entry was read to the archive's mode, less umask, in both
+// directions: the folder was made with DirMode, which may grant less than the
+// archive does. A folder that was there before the extract is not changed.
 func (x *XFile) tightenDir(path string, archive os.FileMode) {
 	if !x.PreserveMode || archive.Perm() == 0 || !x.madeDir(path) {
 		return
@@ -402,32 +403,63 @@ func (x *XFile) tightenDir(path string, archive os.FileMode) {
 		return
 	}
 
-	extra := info.Mode().Perm() &^ x.entryDirMode(archive)
-	if extra == 0 {
+	want := x.entryDirMode(archive) &^ umask()
+	if info.Mode().Perm() == want {
 		return
 	}
 
-	err = os.Chmod(path, info.Mode()&^extra)
+	err = os.Chmod(path, info.Mode()&^fs.ModePerm|want)
 	if err != nil {
 		x.Debugf("Setting folder permissions: %v", err)
 	}
 }
 
-// tightenFile removes permissions the archive does not give a file. The mode
-// passed to open has no effect on a file that was already there, and a private
-// member must not be written into one that others can read.
-func (x *XFile) tightenFile(fout *os.File, info os.FileInfo, archive os.FileMode) {
+// umask returns the permission bits the process umask removes. The umask is
+// not changed, because extracts run in parallel. It is read from the mode of a
+// probe folder created with every permission bit, which mkdir masks.
+func umask() os.FileMode {
+	dir, err := os.MkdirTemp("", "xtractr-umask-")
+	if err != nil {
+		return 0
+	}
+
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	probe := filepath.Join(dir, "probe")
+
+	err = os.Mkdir(probe, fs.ModePerm) //nolint:gosec // reads the umask.
+	if err != nil {
+		return 0
+	}
+
+	info, err := os.Stat(probe)
+	if err != nil {
+		return 0
+	}
+
+	return fs.ModePerm &^ info.Mode().Perm()
+}
+
+// tightenFile gives a file that was already there the archive's permissions,
+// less umask, in both directions, as tar and unzip do when they overwrite a
+// file. The mode passed to open has no effect on such a file. A file this
+// extract created already has that mode from open.
+func (x *XFile) tightenFile(fout *os.File, info os.FileInfo, archive os.FileMode, created bool) {
 	// Windows only has a read-only flag, and setting it blocks the file times.
 	if !x.PreserveMode || runtime.GOOS == "windows" {
 		return
 	}
 
-	extra := info.Mode().Perm() &^ x.fileMode(archive)
-	if extra == 0 {
+	if created {
 		return
 	}
 
-	err := fout.Chmod(info.Mode() &^ extra)
+	want := x.fileMode(archive) &^ umask()
+	if info.Mode().Perm() == want {
+		return
+	}
+
+	err := fout.Chmod(info.Mode()&^fs.ModePerm | want)
 	if err != nil {
 		x.Debugf("Setting file permissions: %v", err)
 	}
@@ -896,7 +928,7 @@ func (x *XFile) openOutputFile(file *file) (*os.File, outputFile, error) {
 		return nil, outputFile{}, fmt.Errorf("writing archived file '%s' parent folder: %w", filepath.Base(file.Path), err)
 	}
 
-	fout, used, err := openExtractFile(file.Path, x.fileMode(file.FileMode))
+	fout, used, created, err := openExtractFileWith(openFileNoFollow, file.Path, x.fileMode(file.FileMode))
 	if err != nil {
 		return nil, outputFile{}, err
 	}
@@ -909,7 +941,7 @@ func (x *XFile) openOutputFile(file *file) (*os.File, outputFile, error) {
 		return nil, outputFile{}, fmt.Errorf("stat extract file: %w", err)
 	}
 
-	x.tightenFile(fout, info, file.FileMode)
+	x.tightenFile(fout, info, file.FileMode, created)
 
 	return fout, outputFile{path: used, info: info}, nil
 }
@@ -977,22 +1009,25 @@ type noFollowOpen func(path string, flags int, mode os.FileMode) (*os.File, erro
 // A hard link to a file outside the output directory is indistinguishable from
 // a regular file after open and is still truncated; that matches os.OpenFile.
 func openExtractFile(path string, mode os.FileMode) (*os.File, string, error) {
-	return openExtractFileWith(openFileNoFollow, path, permMode(mode, DefaultFileMode))
+	file, used, _, err := openExtractFileWith(openFileNoFollow, path, permMode(mode, DefaultFileMode))
+
+	return file, used, err
 }
 
-func openExtractFileWith(open noFollowOpen, path string, mode os.FileMode) (*os.File, string, error) {
+// openExtractFileWith also reports whether this call created the file.
+func openExtractFileWith(open noFollowOpen, path string, mode os.FileMode) (*os.File, string, bool, error) {
 	usedPath := path
 
 	var lastErr error
 
 	for range extractOpenAttempts {
-		file, openedPath, err := tryOpenExtractFile(open, usedPath, mode)
+		file, openedPath, created, err := tryOpenExtractFile(open, usedPath, mode)
 		if openedPath != "" {
 			usedPath = openedPath
 		}
 
 		if err == nil {
-			return file, usedPath, nil
+			return file, usedPath, created, nil
 		}
 
 		lastErr = err
@@ -1002,42 +1037,47 @@ func openExtractFileWith(open noFollowOpen, path string, mode os.FileMode) (*os.
 		}
 
 		if !errors.Is(err, errExtractSymlink) {
-			return nil, usedPath, err
+			return nil, usedPath, false, err
 		}
 
 		err = os.Remove(usedPath)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, usedPath, fmt.Errorf("removing symlink at archived file path '%s': %w", usedPath, err)
+			return nil, usedPath, false, fmt.Errorf("removing symlink at archived file path '%s': %w", usedPath, err)
 		}
 	}
 
 	if errors.Is(lastErr, os.ErrNotExist) {
-		return nil, usedPath, lastErr
+		return nil, usedPath, false, lastErr
 	}
 
-	return nil, usedPath, fmt.Errorf("%w: %w", errExtractConflict, lastErr)
+	return nil, usedPath, false, fmt.Errorf("%w: %w", errExtractConflict, lastErr)
 }
 
-func tryOpenExtractFile(open noFollowOpen, path string, mode os.FileMode) (*os.File, string, error) {
+// tryOpenExtractFile also reports whether the exclusive create made the file.
+func tryOpenExtractFile(open noFollowOpen, path string, mode os.FileMode) (*os.File, string, bool, error) {
 	file, used, err := openFileNoFollowTrunc(open, path, os.O_RDWR|os.O_CREATE|os.O_EXCL, mode)
 	if err == nil {
-		return finishExtractOpen(file, used, false)
+		file, used, err = finishExtractOpen(file, used, false)
+
+		return file, used, true, err
 	}
 
 	if errors.Is(err, errExtractSymlink) {
-		return nil, used, err
+		return nil, used, false, err
 	}
 
 	if !errors.Is(err, os.ErrExist) && !isDeniedExclusiveCreate(err) {
-		return nil, used, err
+		return nil, used, false, err
 	}
 
 	file, used, err = openFileNoFollowTrunc(open, used, os.O_RDWR, mode)
 	if err != nil {
-		return nil, used, err
+		return nil, used, false, err
 	}
 
-	return finishExtractOpen(file, used, true)
+	file, used, err = finishExtractOpen(file, used, true)
+
+	return file, used, false, err
 }
 
 func finishExtractOpen(file *os.File, used string, truncate bool) (*os.File, string, error) {

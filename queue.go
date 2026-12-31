@@ -47,8 +47,8 @@ type Xtract struct {
 	// still applies. FileMode and DirMode are used for a member with none. The
 	// owner can always read a new file, and use a new folder that has a mode in
 	// the archive. Setuid, setgid, and sticky are discarded. OutputDir and folders
-	// that already exist are not changed, and a file that already exists is never
-	// given more permissions. PreserveExec has no effect when this is set.
+	// that already exist are not changed, and a file that already exists gets the
+	// archive's permissions, less umask. PreserveExec has no effect when this is set.
 	PreserveMode bool
 	// Callback Function, runs twice per queued item.
 	CBFunction func(*Response)
