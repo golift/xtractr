@@ -1801,14 +1801,14 @@ func (c *tarZCompressor) Compress(t *testing.T, _, destBase string) error {
 	t.Helper()
 
 	// No native Go library for .tar.Z and compress Unix utility is not available on
-	// Windows. So, we use a pre-compressed file from test_data.
+	// Windows. So, we use a pre-compressed file from fixtures.
 	tarZFilename := destBase + ".tar.z"
 	tarZDestFile, err := os.Create(tarZFilename)
 
 	require.NoError(t, err)
 	defer safeCloser(t, tarZDestFile)
 
-	tarZTestFile, err := os.Open("test_data/archive.tar.Z")
+	tarZTestFile, err := os.Open("fixtures/archive.tar.Z")
 
 	require.NoError(t, err)
 	defer safeCloser(t, tarZTestFile)

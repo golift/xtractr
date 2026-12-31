@@ -41,7 +41,7 @@ func TestExtractRARLinks(t *testing.T) {
 			t.Parallel()
 
 			out := t.TempDir()
-			files, err := extractRARLinks(filepath.Join("test_data", archive), out)
+			files, err := extractRARLinks(filepath.Join("fixtures", archive), out)
 			require.NoError(t, err)
 			require.Equal(t, []string{filepath.Join(out, "a.mkv"), filepath.Join(out, second)}, files)
 			requireFile(t, rarLinkPayload, out, "a.mkv")
@@ -150,7 +150,7 @@ func TestExtractRARCopyReplacesHardLink(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(out, other), []byte("old"), 0o600))
 			require.NoError(t, os.Link(filepath.Join(out, other), filepath.Join(out, "c.mkv")))
 
-			_, err := extractRARLinks(filepath.Join("test_data", "filecopy.rar"), out)
+			_, err := extractRARLinks(filepath.Join("fixtures", "filecopy.rar"), out)
 			require.NoError(t, err)
 			requireFile(t, rarLinkPayload, out, "a.mkv")
 			requireFile(t, rarLinkPayload, out, "c.mkv")

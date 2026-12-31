@@ -22,7 +22,7 @@ func TestTryRARCopiesProgress(t *testing.T) {
 	}
 
 	xFile := &XFile{
-		FilePath:  filepath.Join("test_data", "symlink.rar"),
+		FilePath:  filepath.Join("fixtures", "symlink.rar"),
 		OutputDir: t.TempDir(),
 		FileMode:  DefaultFileMode,
 		DirMode:   DefaultDirMode,

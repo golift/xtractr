@@ -38,19 +38,19 @@ func TestCheckVolumes(t *testing.T) {
 	t.Run("whole rar5", func(t *testing.T) {
 		t.Parallel()
 
-		assertChecked(t, &xtractr.XFile{FilePath: filepath.Join("test_data", "multivol.part1.rar")})
+		assertChecked(t, &xtractr.XFile{FilePath: filepath.Join("fixtures", "multivol.part1.rar")})
 	})
 
 	t.Run("whole 7z", func(t *testing.T) {
 		t.Parallel()
 
-		assertChecked(t, &xtractr.XFile{FilePath: filepath.Join("test_data", "multivol.7z.001")})
+		assertChecked(t, &xtractr.XFile{FilePath: filepath.Join("fixtures", "multivol.7z.001")})
 	})
 
 	t.Run("whole 7z later volume", func(t *testing.T) {
 		t.Parallel()
 
-		assertChecked(t, &xtractr.XFile{FilePath: filepath.Join("test_data", "multivol.7z.002")})
+		assertChecked(t, &xtractr.XFile{FilePath: filepath.Join("fixtures", "multivol.7z.002")})
 	})
 
 	t.Run("continued file", func(t *testing.T) {
@@ -90,7 +90,7 @@ func TestCheckVolumes(t *testing.T) {
 		dir := t.TempDir()
 
 		for idx, src := range []string{"multivol.part2.rar", "multivol.part3.rar", "multivol.part4.rar"} {
-			data, err := os.ReadFile(filepath.Join("test_data", src))
+			data, err := os.ReadFile(filepath.Join("fixtures", src))
 			require.NoError(t, err)
 
 			dest := filepath.Join(dir, fmt.Sprintf("multivol.r%02d", idx))
@@ -127,7 +127,7 @@ func TestCheckVolumes(t *testing.T) {
 	t.Run("short 7z", func(t *testing.T) {
 		t.Parallel()
 
-		data, err := os.ReadFile(filepath.Join("test_data", "multivol.7z.001"))
+		data, err := os.ReadFile(filepath.Join("fixtures", "multivol.7z.001"))
 		require.NoError(t, err)
 
 		dir := t.TempDir()
@@ -140,7 +140,7 @@ func TestCheckVolumes(t *testing.T) {
 	t.Run("lone 7z later volume", func(t *testing.T) {
 		t.Parallel()
 
-		data, err := os.ReadFile(filepath.Join("test_data", "multivol.7z.002"))
+		data, err := os.ReadFile(filepath.Join("fixtures", "multivol.7z.002"))
 		require.NoError(t, err)
 
 		dir := t.TempDir()
@@ -155,7 +155,7 @@ func TestCheckVolumes(t *testing.T) {
 	t.Run("bad 7z header", func(t *testing.T) {
 		t.Parallel()
 
-		data, err := os.ReadFile(filepath.Join("test_data", "multivol.7z.001"))
+		data, err := os.ReadFile(filepath.Join("fixtures", "multivol.7z.001"))
 		require.NoError(t, err)
 
 		data[10] ^= 0xff
@@ -170,7 +170,7 @@ func TestCheckVolumes(t *testing.T) {
 	t.Run("truncated 7z header", func(t *testing.T) {
 		t.Parallel()
 
-		data, err := os.ReadFile(filepath.Join("test_data", "multivol.7z.001"))
+		data, err := os.ReadFile(filepath.Join("fixtures", "multivol.7z.001"))
 		require.NoError(t, err)
 
 		dir := t.TempDir()
@@ -193,7 +193,7 @@ func TestCheckVolumes(t *testing.T) {
 		t.Parallel()
 
 		assertChecked(t, &xtractr.XFile{
-			FilePath:  filepath.Join("test_data", "archive.rar"),
+			FilePath:  filepath.Join("fixtures", "archive.rar"),
 			Password:  "wrong-password",
 			Passwords: []string{"some_password"},
 		})

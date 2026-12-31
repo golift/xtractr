@@ -26,7 +26,7 @@ func TestExtract7zMultiVolume(t *testing.T) {
 			t.Parallel()
 
 			_, files, archives, err := xtractr.Extract7z(&xtractr.XFile{
-				FilePath:    filepath.Join("test_data", "multivol.7z.001"),
+				FilePath:    filepath.Join("fixtures", "multivol.7z.001"),
 				OutputDir:   t.TempDir(),
 				FileMode:    xtractr.DefaultFileMode,
 				DirMode:     xtractr.DefaultDirMode,
@@ -38,7 +38,7 @@ func TestExtract7zMultiVolume(t *testing.T) {
 			assert.Len(t, archives, volumeCount, "every volume must be returned for cleanup")
 
 			for idx := 1; idx <= volumeCount; idx++ {
-				want := filepath.Join("test_data", fmt.Sprintf("multivol.7z.%03d", idx))
+				want := filepath.Join("fixtures", fmt.Sprintf("multivol.7z.%03d", idx))
 				assert.Contains(t, archives, want, "volume %d must be present in the archive list", idx)
 			}
 		})
@@ -51,7 +51,7 @@ func TestExtract7zMultiVolume(t *testing.T) {
 func TestExtract7zMissingVolume(t *testing.T) {
 	t.Parallel()
 
-	data, err := os.ReadFile(filepath.Join("test_data", "multivol.7z.001"))
+	data, err := os.ReadFile(filepath.Join("fixtures", "multivol.7z.001"))
 	require.NoError(t, err)
 
 	dir := t.TempDir()
@@ -148,7 +148,7 @@ func read7zFixture(t *testing.T) []byte {
 	var whole []byte
 
 	for _, name := range []string{"multivol.7z.001", "multivol.7z.002"} {
-		data, err := os.ReadFile(filepath.Join("test_data", name))
+		data, err := os.ReadFile(filepath.Join("fixtures", name))
 		require.NoError(t, err)
 
 		whole = append(whole, data...)

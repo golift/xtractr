@@ -115,7 +115,7 @@ func TestSevenZipSymlinks(t *testing.T) {
 
 	extractDir := filepath.Join(tmp, "out")
 	_, files, _, err := xtractr.Extract7z(&xtractr.XFile{
-		FilePath:  filepath.Join("test_data", "symlink.7z"),
+		FilePath:  filepath.Join("fixtures", "symlink.7z"),
 		OutputDir: extractDir,
 		FileMode:  0o644,
 		DirMode:   0o755,
@@ -149,7 +149,7 @@ func TestRarSymlinks(t *testing.T) {
 
 	extractDir := filepath.Join(tmp, "out")
 	_, files, _, err := xtractr.ExtractRAR(&xtractr.XFile{
-		FilePath:  filepath.Join("test_data", "symlink.rar"),
+		FilePath:  filepath.Join("fixtures", "symlink.rar"),
 		OutputDir: extractDir,
 		FileMode:  0o644,
 		DirMode:   0o755,
