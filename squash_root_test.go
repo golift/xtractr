@@ -244,7 +244,7 @@ func TestCPIOSquashRoot(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(out, "pkg"))
 }
 
-// test_data/udf-single-root.iso is one folder, pkg/a.txt. It was made with:
+// fixtures/udf-single-root.iso is one folder, pkg/a.txt. It was made with:
 //
 //	mkdir -p src/pkg && printf 'hi\n' > src/pkg/a.txt
 //	hdiutil makehybrid -udf -iso -joliet -o udf-single-root.iso src
@@ -253,7 +253,7 @@ func TestUDFSquashRoot(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "out")
 	_, _, err := xtractr.ExtractISO(&xtractr.XFile{
-		FilePath:   filepath.Join("test_data", "udf-single-root.iso"),
+		FilePath:   filepath.Join("fixtures", "udf-single-root.iso"),
 		OutputDir:  out,
 		FileMode:   0o644,
 		DirMode:    0o755,

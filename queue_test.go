@@ -26,7 +26,7 @@ var filesInTestArchive = []string{
 }
 
 const (
-	testFile     = "test_data/archive.rar"
+	testFile     = "fixtures/archive.rar"
 	testDataSize = uint64(20770)
 )
 
@@ -609,7 +609,7 @@ func makeFile(t *testing.T, data []byte, fileName string) error {
 func TestMultiVolumeCleanup(t *testing.T) {
 	t.Parallel()
 
-	srcParts, err := filepath.Glob(filepath.Join("test_data", "multivol.part*.rar"))
+	srcParts, err := filepath.Glob(filepath.Join("fixtures", "multivol.part*.rar"))
 	require.NoError(t, err, "reading multi-volume fixtures failed")
 	require.GreaterOrEqual(t, len(srcParts), 2, "fixture must contain multiple volumes")
 

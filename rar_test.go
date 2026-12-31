@@ -22,7 +22,7 @@ func TestExtractRAR(t *testing.T) {
 	t.Parallel()
 
 	size, files, archives, err := xtractr.ExtractRAR(&xtractr.XFile{
-		FilePath:  "./test_data/archive.rar",
+		FilePath:  "./fixtures/archive.rar",
 		OutputDir: t.TempDir(),
 		Password:  "testing", // one of these is right. :)
 		Passwords: []string{"testingmore", "some_password", "some_other"},
@@ -43,7 +43,7 @@ func TestExtractRARPasswordRetryKeepsConfig(t *testing.T) {
 
 	logger := &countingLogger{t: t}
 	xFile := &xtractr.XFile{
-		FilePath:  "./test_data/archive.rar",
+		FilePath:  "./fixtures/archive.rar",
 		OutputDir: t.TempDir(),
 		Passwords: []string{"wrong-password", "some_password"}, // correct password is second.
 	}
@@ -82,12 +82,12 @@ func (c *countingLogger) Debugf(format string, v ...any) {
 func TestExtractRARMultiVolume(t *testing.T) {
 	t.Parallel()
 
-	parts, err := filepath.Glob(filepath.Join("test_data", "multivol.part*.rar"))
+	parts, err := filepath.Glob(filepath.Join("fixtures", "multivol.part*.rar"))
 	require.NoError(t, err)
 	require.NotEmpty(t, parts, "multi-volume rar fixtures must be present")
 
 	_, files, archives, err := xtractr.ExtractRAR(&xtractr.XFile{
-		FilePath:  filepath.Join("test_data", "multivol.part1.rar"),
+		FilePath:  filepath.Join("fixtures", "multivol.part1.rar"),
 		OutputDir: t.TempDir(),
 		FileMode:  xtractr.DefaultFileMode,
 		DirMode:   xtractr.DefaultDirMode,
@@ -110,7 +110,7 @@ func TestExtractRARMultiVolume(t *testing.T) {
 func TestExtractRARMultiVolumeAbsolutePath(t *testing.T) {
 	t.Parallel()
 
-	dir, err := filepath.Abs("test_data")
+	dir, err := filepath.Abs("fixtures")
 	require.NoError(t, err)
 
 	parts, err := filepath.Glob(filepath.Join(dir, "multivol.part*.rar"))
@@ -142,7 +142,7 @@ func TestExtractRARMultiVolumeAbsolutePath(t *testing.T) {
 func TestExtractRARMultiVolumeOldScheme(t *testing.T) {
 	t.Parallel()
 
-	src, err := filepath.Abs("test_data")
+	src, err := filepath.Abs("fixtures")
 	require.NoError(t, err)
 
 	payloads, err := filepath.Glob(filepath.Join(src, "multivol.part*.rar"))
@@ -194,11 +194,11 @@ func TestExtractRARMultiVolumeOldScheme(t *testing.T) {
 func TestExtractRARMissingVolume(t *testing.T) {
 	t.Parallel()
 
-	const volumes = 4 // test_data/multivol.part1.rar to part4.rar
+	const volumes = 4 // fixtures/multivol.part1.rar to part4.rar
 
 	// The complete fixture set unpacks to less than its packed size (ratio about 0.93),
 	// so a MaxRatio of 1 passes it. Only a size measured against too few volumes trips it.
-	_, _, archives, err := xtractr.ExtractRAR(rarRatioFile(t, filepath.Join("test_data", "multivol.part1.rar")))
+	_, _, archives, err := xtractr.ExtractRAR(rarRatioFile(t, filepath.Join("fixtures", "multivol.part1.rar")))
 	require.NoError(t, err, "the complete set must pass the ratio cap")
 	require.Len(t, archives, volumes)
 
@@ -214,7 +214,7 @@ func TestExtractRARMissingVolume(t *testing.T) {
 						continue
 					}
 
-					data, err := os.ReadFile(filepath.Join("test_data", rarVolumeName("new", idx)))
+					data, err := os.ReadFile(filepath.Join("fixtures", rarVolumeName("new", idx)))
 					require.NoError(t, err)
 
 					dest := filepath.Join(dir, rarVolumeName(scheme, idx))
@@ -264,7 +264,7 @@ func rarRatioFile(t *testing.T, path string) *xtractr.XFile {
 func TestExtractRARCorruptHeader(t *testing.T) {
 	t.Parallel()
 
-	data, err := os.ReadFile(filepath.Join("test_data", "multivol.part1.rar"))
+	data, err := os.ReadFile(filepath.Join("fixtures", "multivol.part1.rar"))
 	require.NoError(t, err)
 
 	// Flip a byte inside the first file header, after the signature and main
@@ -350,7 +350,7 @@ func TestExtractRAR4MissingVolume(t *testing.T) {
 		dir := t.TempDir()
 
 		for idx, src := range []string{"multivol.part2.rar", "multivol.part3.rar", "multivol.part4.rar"} {
-			data, err := os.ReadFile(filepath.Join("test_data", src))
+			data, err := os.ReadFile(filepath.Join("fixtures", src))
 			require.NoError(t, err)
 
 			dest := filepath.Join(dir, fmt.Sprintf("multivol.r%02d", idx))

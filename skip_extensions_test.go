@@ -296,7 +296,7 @@ func TestSkipExtension7z(t *testing.T) {
 	for _, workers := range []int{1, 3} {
 		out := t.TempDir()
 		size, files, _, err := xtractr.Extract7z(&xtractr.XFile{
-			FilePath:  filepath.Join("test_data", "symlink.7z"),
+			FilePath:  filepath.Join("fixtures", "symlink.7z"),
 			OutputDir: out, FileWorkers: workers, SkipExtensions: []string{"txt"},
 		})
 		require.NoError(t, err)
@@ -493,7 +493,7 @@ func TestSkipExtensionMixedVolumes(t *testing.T) {
 		for _, workers := range []int{1, 3} {
 			dir := t.TempDir()
 			_, files, _, err := xtractr.ExtractFile(&xtractr.XFile{
-				FilePath: filepath.Join("test_data", archive), OutputDir: dir,
+				FilePath: filepath.Join("fixtures", archive), OutputDir: dir,
 				FileWorkers: workers, SkipExtensions: []string{"bin"},
 			})
 			require.NoError(t, err, archive)
@@ -522,7 +522,7 @@ func TestSkipExtensionRetainsVolumesWithPasswords(t *testing.T) {
 
 	for _, pattern := range []string{"multivol.part*.rar", "multivol.7z.*"} {
 		dir := t.TempDir()
-		fixtures, err := filepath.Glob(filepath.Join("test_data", pattern))
+		fixtures, err := filepath.Glob(filepath.Join("fixtures", pattern))
 		require.NoError(t, err)
 		require.NotEmpty(t, fixtures)
 

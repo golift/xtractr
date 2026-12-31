@@ -23,8 +23,8 @@ func TestNormalizeVolumes(t *testing.T) {
 		t.Parallel()
 
 		assert.Equal(t,
-			[]string{filepath.Join("test_data", "archive.rar")},
-			normalizeVolumes(nil, filepath.Join(".", "test_data", "archive.rar")),
+			[]string{filepath.Join("fixtures", "archive.rar")},
+			normalizeVolumes(nil, filepath.Join(".", "fixtures", "archive.rar")),
 		)
 	})
 
@@ -33,12 +33,12 @@ func TestNormalizeVolumes(t *testing.T) {
 
 		assert.Equal(t,
 			[]string{
-				filepath.Join("test_data", "multivol.part1.rar"),
-				filepath.Join("test_data", "multivol.part2.rar"),
+				filepath.Join("fixtures", "multivol.part1.rar"),
+				filepath.Join("fixtures", "multivol.part2.rar"),
 			},
 			normalizeVolumes(
 				[]string{"multivol.part1.rar", "multivol.part2.rar"},
-				filepath.Join(".", "test_data", "multivol.part1.rar"),
+				filepath.Join(".", "fixtures", "multivol.part1.rar"),
 			),
 		)
 	})
@@ -48,15 +48,15 @@ func TestNormalizeVolumes(t *testing.T) {
 
 		assert.Equal(t,
 			[]string{
-				filepath.Join("test_data", "multivol.7z.001"),
-				filepath.Join("test_data", "multivol.7z.002"),
+				filepath.Join("fixtures", "multivol.7z.001"),
+				filepath.Join("fixtures", "multivol.7z.002"),
 			},
 			normalizeVolumes(
 				[]string{
-					filepath.Join(".", "test_data", "multivol.7z.001"),
-					filepath.Join(".", "test_data", "multivol.7z.002"),
+					filepath.Join(".", "fixtures", "multivol.7z.001"),
+					filepath.Join(".", "fixtures", "multivol.7z.002"),
 				},
-				filepath.Join(".", "test_data", "multivol.7z.001"),
+				filepath.Join(".", "fixtures", "multivol.7z.001"),
 			),
 		)
 	})
@@ -68,7 +68,7 @@ func TestNormalizeVolumes(t *testing.T) {
 
 		assert.Equal(t,
 			[]string{volume},
-			normalizeVolumes([]string{volume}, filepath.Join("test_data", "vol.part1.rar")),
+			normalizeVolumes([]string{volume}, filepath.Join("fixtures", "vol.part1.rar")),
 		)
 	})
 
@@ -79,7 +79,7 @@ func TestNormalizeVolumes(t *testing.T) {
 
 		assert.Equal(t,
 			[]string{volume},
-			normalizeVolumes([]string{volume}, filepath.Join("test_data", "vol.part1.rar")),
+			normalizeVolumes([]string{volume}, filepath.Join("fixtures", "vol.part1.rar")),
 		)
 	})
 
@@ -87,10 +87,10 @@ func TestNormalizeVolumes(t *testing.T) {
 		t.Parallel()
 
 		assert.Equal(t,
-			[]string{filepath.Join("test_data", "vol.part2.rar")},
+			[]string{filepath.Join("fixtures", "vol.part2.rar")},
 			normalizeVolumes(
 				[]string{filepath.Join(".", "other", "..", "vol.part2.rar")},
-				filepath.Join(".", "test_data", "vol.part1.rar"),
+				filepath.Join(".", "fixtures", "vol.part1.rar"),
 			),
 		)
 	})
@@ -98,10 +98,10 @@ func TestNormalizeVolumes(t *testing.T) {
 	t.Run("empty and dot volumes are dropped", func(t *testing.T) {
 		t.Parallel()
 
-		entry := filepath.Join("test_data", "vol.part1.rar")
+		entry := filepath.Join("fixtures", "vol.part1.rar")
 
 		assert.Equal(t,
-			[]string{filepath.Join("test_data", "vol.part2.rar")},
+			[]string{filepath.Join("fixtures", "vol.part2.rar")},
 			normalizeVolumes([]string{"", ".", "vol.part2.rar"}, entry),
 			"empty/dot entries must never normalize to the entry directory",
 		)
@@ -110,7 +110,7 @@ func TestNormalizeVolumes(t *testing.T) {
 	t.Run("only empty volumes fall back to entry path", func(t *testing.T) {
 		t.Parallel()
 
-		entry := filepath.Join("test_data", "vol.part1.rar")
+		entry := filepath.Join("fixtures", "vol.part1.rar")
 
 		assert.Equal(t,
 			[]string{entry},
