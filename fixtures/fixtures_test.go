@@ -36,4 +36,19 @@ func TestFSContainsFixtureFiles(t *testing.T) {
 	if found == 0 {
 		t.Fatal("no fixture files found")
 	}
+
+	err = fs.WalkDir(fixtures.FS, ".", func(path string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+
+		if strings.HasSuffix(path, ".go") {
+			t.Errorf("embedded Go source %s", path)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

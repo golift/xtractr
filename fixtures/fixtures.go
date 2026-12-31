@@ -5,7 +5,7 @@ package fixtures
 
 import "embed"
 
-// FS contains the fixture files in this directory.
+// FS contains the fixture archives in this directory.
 //
-//go:embed *
+//go:embed *.rar *.7z *.7z.* *.Z *.iso
 var FS embed.FS
